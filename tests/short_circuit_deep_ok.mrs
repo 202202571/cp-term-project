@@ -1,0 +1,11 @@
+fn main() {
+    let a = true; let b = false;
+    print((a || b) && (b || a) && !(a && b));
+    print(a && (b || (a && (b || a))));
+    let mut n = 0;
+    while n < 5 && (n != 3 || false) { n = n + 1; }
+    print(n);
+    if p(1) || p(2) { print(10); }
+    if p(0) && p(3) { print(20); } else { print(30); }
+}
+fn p(v: i32) -> bool { print(v); return v > 0; }

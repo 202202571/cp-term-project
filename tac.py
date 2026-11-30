@@ -1,0 +1,169 @@
+"""3AC generation (11) from the AST annotated by semantic.py (09).
+
+Names: a variable/param becomes `name_id` (id from 09, unique per function, so
+shadowed `let`s get distinct names); temporaries are `t1, t2, ...` and labels
+`L1, L2, ...`, both counted per function. User names always carry `_id`, so they
+never clash with temporaries.
+"""
+
+# words tac_run.py reserves; a Mini-Rust function with one of these names gets a `_` prefix
+RESERVED = {"func", "endfunc", "goto", "if", "ifFalse", "param", "call",
+            "return", "print_i32", "print_bool"}
+
+
+def fname(name):
+    return '_' + name if name in RESERVED else name
+
+
+class Gen:
+    def __init__(self, prog):
+        self.funcs = {f['name']: f for f in prog['functions']}
+        self.out = []
+        for f in prog['functions']:
+            self.function(f)
+
+    def emit(self, text):
+        self.out.append('    ' + text)
+
+    def label(self, lab):
+        self.out.append(lab + ':')
+
+    def temp(self):
+        self.ntemp += 1
+        return f"t{self.ntemp}"
+
+    def new_label(self):
+        self.nlabel += 1
+        return f"L{self.nlabel}"
+
+    # ---- functions / statements ----
+
+    def function(self, f):
+        self.ntemp = self.nlabel = 0
+        params = ', '.join(f"{p['name']}_{p['id']}" for p in f['params'])
+        self.out.append(f"func {fname(f['name'])}({params})")
+        self.block(f['body'])
+        if f['returnType'] is None and self.out[-1] != '    return':
+            self.emit('return')  # explicit return at the end of a function without a value
+        self.out.append('endfunc')
+        self.out.append('')
+
+    def block(self, b):
+        for s in b['stmts']:
+            self.stmt(s)
+
+    def stmt(self, s):
+        k = s['node']
+        if k == 'VarDecl':
+            v = self.expr(s['init'])
+            self.emit(f"{s['name']}_{s['id']} = {v}")
+        elif k == 'IfStmt':
+            c = self.expr(s['cond'])
+            l_else = self.new_label()
+            self.emit(f"ifFalse {c} goto {l_else}")
+            self.block(s['then'])
+            if s['else'] is None:
+                self.label(l_else)
+            else:
+                l_end = self.new_label()
+                self.emit(f"goto {l_end}")
+                self.label(l_else)
+                if s['else']['node'] == 'IfStmt':  # else if
+                    self.stmt(s['else'])
+                else:
+                    self.block(s['else'])
+                self.label(l_end)
+        elif k == 'WhileStmt':
+            l_top, l_end = self.new_label(), self.new_label()
+            self.label(l_top)
+            c = self.expr(s['cond'])
+            self.emit(f"ifFalse {c} goto {l_end}")
+            self.block(s['body'])
+            self.emit(f"goto {l_top}")
+            self.label(l_end)
+        elif k == 'ReturnStmt':
+            if s['value'] is None:
+                self.emit('return')
+            else:
+                self.emit(f"return {self.expr(s['value'])}")
+        elif k == 'PrintStmt':
+            v = self.expr(s['value'])
+            self.emit(f"print_{'bool' if s['value']['type'] == 'bool' else 'i32'} {v}")
+        elif k == 'ExprStmt':
+            self.expr(s['expr'])
+
+    # ---- expressions: return the operand (constant, name or temp) holding the value ----
+
+    def expr(self, e):
+        return getattr(self, 'e_' + e['node'])(e)
+
+    def e_IntLiteral(self, e):
+        return str(e['value'])
+
+    def e_BoolLiteral(self, e):
+        return '1' if e['value'] else '0'
+
+    def e_Identifier(self, e):
+        return f"{e['name']}_{e['decl']}"
+
+    def e_ParenExpr(self, e):
+        return self.expr(e['expr'])
+
+    def e_UnaryExpr(self, e):
+        o = e['operand']
+        if e['op'] == '-' and o['node'] == 'IntLiteral' and o['value'] == 2147483648:
+            return '-2147483648'  # i32::MIN: the bare literal 2147483648 is not a valid 3AC constant
+        v = self.expr(o)
+        t = self.temp()
+        self.emit(f"{t} = {e['op']} {v}")
+        return t
+
+    def e_BinaryExpr(self, e):
+        op = e['op']
+        if op in ('&&', '||'):
+            return self.short_circuit(e)
+        l = self.expr(e['left'])
+        r = self.expr(e['right'])
+        t = self.temp()
+        self.emit(f"{t} = {l} {op} {r}")
+        return t
+
+    def short_circuit(self, e):
+        # &&: left false -> 0 without running right;  ||: left true -> 1 without running right
+        is_and = e['op'] == '&&'
+        l = self.expr(e['left'])
+        l_short, l_end = self.new_label(), self.new_label()
+        self.emit(f"{'ifFalse' if is_and else 'if'} {l} goto {l_short}")
+        r = self.expr(e['right'])
+        t = self.temp()
+        self.emit(f"{t} = {r}")
+        self.emit(f"goto {l_end}")
+        self.label(l_short)
+        self.emit(f"{t} = {'0' if is_and else '1'}")
+        self.label(l_end)
+        return t
+
+    def e_CallExpr(self, e):
+        args = [self.expr(a) for a in e['args']]  # all args first, then the params
+        for a in args:
+            self.emit(f"param {a}")
+        call = f"call {fname(e['name'])}, {len(args)}"
+        if self.funcs[e['name']]['returnType'] is None:
+            self.emit(call)
+            return None
+        t = self.temp()
+        self.emit(f"{t} = {call}")
+        return t
+
+    def e_AssignExpr(self, e):
+        target = e['target']
+        while target['node'] == 'ParenExpr':
+            target = target['expr']
+        v = self.expr(e['value'])
+        self.emit(f"{target['name']}_{target['decl']} = {v}")
+        return None
+
+
+def generate(ast):
+    """AST (already analyzed by semantic.py) -> 3AC text."""
+    return '\n'.join(Gen(ast).out)
