@@ -6,6 +6,7 @@ Slots: parameters first (fixed by the calling convention); then every other vari
 stored temporary, the most frequently named first so they get the 1-byte slots 0-3.
 
 Size optimizations (the .tac itself is unchanged):
+  - an operation on constants is computed at compile time (never a division by zero);
   - a comparison used only by the next if / ifFalse becomes one conditional branch
     (`ifXX` when comparing with 0);
   - a temporary read only once stays on the operand stack (no istore / iload) when it is
@@ -16,6 +17,7 @@ Variables are loaded by the 3AC line that reads them, and the 3AC order is kept.
 Between 3AC instructions the stack holds only pending `param`s and such temporaries (at a
 3AC label or jump: nothing), so the max stack depth is tracked per emitted instruction.
 """
+import operator
 import re
 from collections import Counter
 
@@ -26,6 +28,8 @@ MAIN_DESC = '([Ljava/lang/String;)V'
 ARITH = {'+': 'iadd', '-': 'isub', '*': 'imul', '/': 'idiv'}
 CMP = {'==': 'if_icmpeq', '!=': 'if_icmpne', '<': 'if_icmplt',
        '<=': 'if_icmple', '>': 'if_icmpgt', '>=': 'if_icmpge'}
+FOLD = {'+': operator.add, '-': operator.sub, '*': operator.mul, '==': operator.eq,
+        '!=': operator.ne, '<': operator.lt, '<=': operator.le, '>': operator.gt, '>=': operator.ge}
 NEGATE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}
 
 TEMP_RE = re.compile(r't(\d+)$')
@@ -39,6 +43,45 @@ def descriptor(f):
     if f['name'] == 'main':
         return MAIN_DESC
     return '(' + ''.join(DESC[p['type']] for p in f['params']) + ')' + DESC[f['returnType']]
+
+
+def wrap(n):
+    return (n + (1 << 31)) % (1 << 32) - (1 << 31)          # i32 two's complement
+
+
+def evaluate(rhs):
+    """The value of `op c` / `c op c` as a 3AC constant; None if it must be left to run time."""
+    if len(rhs) == 2 and CONST_RE.match(rhs[1]):
+        c = wrap(int(rhs[1]))
+        return str(wrap(-c) if rhs[0] == '-' else c ^ 1)
+    if len(rhs) != 3 or not (CONST_RE.match(rhs[0]) and CONST_RE.match(rhs[2])):
+        return None
+    a, op, b = wrap(int(rhs[0])), rhs[1], wrap(int(rhs[2]))
+    if op == '/':
+        if b == 0:
+            return None                                      # keep the run-time exception
+        q = abs(a) // abs(b)                                 # idiv truncates toward zero
+        return str(wrap(q if (a < 0) == (b < 0) else -q))
+    return str(wrap(int(FOLD[op](a, b))))
+
+
+def fold(body):
+    """Constant folding: a temp computed from constants is replaced by its value."""
+    words = [line.split() for line in body]
+    defs = Counter(w[0] for w in words if len(w) > 2 and w[1] == '=' and TEMP_RE.match(w[0]))
+    known, out = {}, []
+    for w in words:
+        expr = len(w) > 2 and w[1] == '=' and w[2] != 'call'
+        if w[0] in ('if', 'ifFalse', 'param', 'return', 'print_i32', 'print_bool'):
+            w[1:2] = [known.get(v, v) for v in w[1:2]]
+        elif expr:
+            w[2:] = [known.get(v, v) for v in w[2:]]
+        value = evaluate(w[2:]) if expr and defs[w[0]] == 1 else None  # && / || set theirs twice
+        if value is None:
+            out.append(' '.join(w))
+        else:
+            known[w[0]] = value
+    return out
 
 
 def reachable(body):
@@ -108,7 +151,7 @@ def schedule(body):
 
 
 def push_const(n):
-    n = (n + (1 << 31)) % (1 << 32) - (1 << 31)  # i32 wrap: a literal beyond i32 cannot reach ldc
+    n = wrap(n)                                  # a literal beyond i32 cannot reach ldc
     if -1 <= n <= 5:
         return 'iconst_m1' if n == -1 else f'iconst_{n}'
     if -128 <= n <= 127:
@@ -299,7 +342,7 @@ class JGen:
     def method(self, header, body):
         name = FUNC_RE.match(header).group(1)
         f = self.funcs[name]
-        body = reachable(body)
+        body = reachable(fold(body))
         self.m = Method(f, header, body)
         self.lines(body)
         last = self.m.code[-1].split()[0] if self.m.code else ''

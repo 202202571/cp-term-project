@@ -1,0 +1,22 @@
+// constant folding must give the same results as running the operations on the JVM
+fn main() {
+    print(2 * 3 + 4);                       // folded through a temporary
+    print(2147483647 + 1);                  // i32 wraparound
+    print(-2147483648 - 1);
+    print(65536 * 65536);
+    print(-(-2147483648));
+    print((-2147483648) / (-1));
+    print(7 / -2); print(-7 / 2); print(-7 / -2); print(-1 / 4);
+    print(2147483647 + 1 < 0);              // compare the wrapped value
+    print(!(1 < 2)); print(!(3 == 4));
+    print(true == false); print(true != false);
+    print(1 < 2 && 3 > 4 || 5 >= 5);        // short circuit temps are left alone
+    if 2 * 2 == 4 { print(1); } else { print(0); }
+    let mut i = 0;
+    while i < 2 * 3 { i = i + (1 + 1); }    // folded step still becomes iinc
+    print(i);
+    print(add(2 * 8, 100 - 1));
+    if i < 0 { print(1 / (2 - 2)); }        // never run: not folded, must still compile
+}
+
+fn add(a: i32, b: i32) -> i32 { return a + b; }
