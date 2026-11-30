@@ -47,7 +47,7 @@ jgen.py(3AC → Main.j) 코드 생성 단계에서 6가지 기법 적용
 
 **검증 결과**
 ```
-- 정답 기준: 같은 .tac를 조교 3AC 인터프리터(tac_run.py)로 실행한 출력. 최적화된 Main.class를 java로 실행한 출력과 비교 (팀 tests/check.sh)
+- 정답 기준: 같은 .tac를 11주차에 제공된 3AC 실행기(tac_run.py)로 실행한 출력. 최적화된 Main.class를 java로 실행한 출력과 비교 (팀 tests/check.sh)
 - 강의 샘플 8개 + 팀 테스트 3개(i32 경계값 47줄 출력하는 edge_ops_ok 포함): 출력 전부 일치. tokens/log/ast/.tac는 최적화 전 단계라 그대로
 - 무작위 생성 프로그램 2,500개(상수 비중 높인 500개 포함): -Xverify:all 바이트코드 검증 통과, 출력 전부 일치
 - 크기: 11개 프로그램 Main.class 합계 6,272B → 5,639B (-10%). fib 메서드 코드는 71B → 36B, while 1회당 실행 명령 24개 → 13개
