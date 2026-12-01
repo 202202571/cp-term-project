@@ -13,6 +13,8 @@ Var = namedtuple('Var', ['id', 'type', 'mutable'])
 COMPARE = {'==', '!=', '<', '<=', '>', '>='}
 ARITH = {'+', '-', '*', '/'}
 LOGIC = {'&&', '||'}
+ADDABLE = {'i32', 'str'}     # `+` adds i32s or concatenates strs
+EQUATABLE = {'i32', 'bool'}  # `==` / `!=`; str is not compared
 
 
 class SemanticError(Exception):
@@ -163,6 +165,9 @@ class Analyzer:
     def e_BoolLiteral(self, e):
         return 'bool'
 
+    def e_StringLiteral(self, e):
+        return 'str'
+
     def e_ParenExpr(self, e):
         return self.expr(e['expr'])
 
@@ -214,14 +219,18 @@ class Analyzer:
             self.fail(e, 'CHAINED_COMPARISON', 'comparison operators cannot be chained')
         lt = self.expr(left)
         rt = self.expr(e['right'])
-        if op in ARITH or op in COMPARE - {'==', '!='}:
+        if op == '+':
+            ok = lt == rt and lt in ADDABLE
+        elif op in ARITH or op in COMPARE - {'==', '!='}:
             ok = lt == rt == 'i32'
         elif op in LOGIC:
             ok = lt == rt == 'bool'
         else:  # == / != : same type, and both must be values
-            ok = lt == rt and lt is not None
+            ok = lt == rt and lt in EQUATABLE
         if not ok:
             self.fail(e, 'TYPE_MISMATCH', f"'{op}' cannot be applied to {lt or 'no value'} and {rt or 'no value'}")
+        if op == '+':
+            return lt  # i32 + i32 -> i32, str + str -> str
         return 'i32' if op in ARITH else 'bool'
 
     def e_UnaryExpr(self, e):
