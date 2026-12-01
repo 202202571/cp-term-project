@@ -219,37 +219,36 @@ jgen.py에서 다른 최적화보다 먼저 3AC에 적용 (.tac 파일은 바꾸
 
 **진행 상태:** 구현 완료
 
-**제출한 버전:** #____ (커밋 `50d994a` 이후 코드, ==/!= 포함) — 제출 후 기입
+**제출한 버전:** #148 (2026-12-01, 커밋 `50d994a` 코드, ==/!= 포함)
 
 **검증 결과**
 ```
-- 리더보드 제출 #147(==/!= 추가 전 코드): 테스트 45개(공개 20, 비공개 20, 챌린지 5) 모두 통과 → 문자열을 넣은 뒤에도 기존 테스트 결과 유지. 리더보드 테스트에는 문자열이 없어 문자열 자체는 아래 저장소 테스트로 검증
-- 정답 기준: 11주차에 제공된 3AC 실행기가 문자열을 실행하지 못하므로, 직접 적은 기대 출력(.expected)과 java 실행 출력을 비교 (tests/check.sh)
-- 문자열 테스트 10개(이스케이프, 오른쪽부터 계산하는 연결, if/else 양쪽 반환, str·i32가 섞인 매개변수, 반복문 누적, 기호·공백이 든 문자열, ==/!= 내용 비교 등): 출력 전부 일치, -Xverify:all 바이트코드 검증 통과
-- 내용 비교: "a" + "b" == "ab"가 true (주소 비교였다면 false). while s != "aaa" 같은 조건은 equals 뒤 분기 명령 하나로 번역
-- 오류 테스트 12개: 렉서 오류 4개는 ERROR_CHAR('"'), 타입 오류 8개(str - str, str + i32, str == i32, str < str 등)는 TYPE_MISMATCH로 기존 로그 형식 그대로
-- 기존 프로그램: Lab의 프로그램을 단계마다 다시 컴파일해 tokens/log/ast/tac/Main.j/Main.class와 java 출력이 바꾸기 전과 바이트 단위로 같음 (문자열 추가 때 36개 135개 파일, ==/!= 추가 때 55개 223개 파일)
+- 리더보드 제출 #148: 테스트 45개(공개 20, 비공개 20, 챌린지 5) 모두 통과 → 문자열을 넣은 뒤에도 기존 기능 결과 유지. 리더보드 테스트에는 문자열이 없어 문자열은 아래 저장소 테스트로 검증
+- 정답 기준: 직접 적은 기대 출력(.expected)과 java 실행 출력 비교 (tests/check.sh). 11주차에 제공된 3AC 실행기는 문자열을 실행하지 못함
+- 문자열 테스트 10개: 출력 전부 일치, -Xverify:all 바이트코드 검증 통과. "a" + "b" == "ab"가 true(주소가 아닌 내용 비교), "x" + ("y" + "z")가 xyz(연결 순서 유지)
+- 오류 테스트 12개: 잘못된 문자열 4개는 ERROR_CHAR('"'), 잘못된 연산 8개는 TYPE_MISMATCH로 기존 로그 형식 그대로
+- 기존 프로그램 55개: tokens/log/ast/tac/Main.j/Main.class와 java 출력이 문자열 추가 전과 바이트 단위로 같음
 ```
 
 **동작 예시 코드**
 ```
-// Mini-Rust
-fn pick(b: bool) -> str {
-    if b { return "yes"; } else { return "no"; }
-}
-fn main() {
-    print("x" + ("y" + "z"));   // xyz
-    print("a" + "b" == "ab");   // true
-    print(pick(true));          // yes
+fn greet(name: str) -> str {
+    return "Hi, " + name;
 }
 
-// "x" + ("y" + "z")의 바이트코드
-ldc "y"
-ldc "z"
-invokevirtual java/lang/String concat (Ljava/lang/String;)Ljava/lang/String;
-ldc "x"
-swap             // "x"를 앞으로 보내 순서를 지킴 → xyz
-invokevirtual java/lang/String concat (Ljava/lang/String;)Ljava/lang/String;
+fn main() {
+    let ab = "a" + "b";
+    print(greet("Mini-Rust"));    // Hi, Mini-Rust
+    print("x" + ("y" + "z"));     // xyz
+    print(ab == "ab");            // true
+    print(ab != "ab");            // false
+    print("tab\tend");            // tab	end  (탭 문자)
+    let mut s = "";
+    while s != "aaa" {
+        s = s + "a";
+    }
+    print(s);                     // aaa
+}
 ```
 
 ---
