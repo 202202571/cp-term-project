@@ -1,0 +1,7 @@
+fn greet(name: str) -> str {
+    return name;
+}
+
+fn main() {
+    let x: i32 = "a";
+}

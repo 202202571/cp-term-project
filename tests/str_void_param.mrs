@@ -1,0 +1,13 @@
+fn say(m: str) {
+    print("say: " + m);
+}
+
+fn main() {
+    say("hi");
+    let x = "shadow";
+    if true {
+        let x = 7;
+        print(x);
+    }
+    print(x);
+}

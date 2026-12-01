@@ -1,0 +1,6 @@
+fn main() {
+    print("x" + ("y" + "z"));
+    let a = "A";
+    print(a + (a + "B"));
+    print(("1" + "2") + ("3" + "4"));
+}

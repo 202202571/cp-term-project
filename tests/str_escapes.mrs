@@ -1,0 +1,7 @@
+fn main() {
+    print("tab\tend");
+    print("q\"x\"q");
+    print("back\\slash");
+    print("line1\nline2");
+    print("");
+}
