@@ -15,10 +15,19 @@ def fname(name):
     return '_' + name if name in RESERVED else name
 
 
+# a string value -> its 3AC operand: "..." on one line, with the escapes the lexer accepts
+QUOTE = str.maketrans({'\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t'})
+
+
+def quote(text):
+    return '"' + text.translate(QUOTE) + '"'
+
+
 class Gen:
     def __init__(self, prog):
         self.funcs = {f['name']: f for f in prog['functions']}
         self.out = []
+        self.types = {}  # 3AC function name -> {variable / param / temp: type}; not in the .tac text
         for f in prog['functions']:
             self.function(f)
 
@@ -28,8 +37,9 @@ class Gen:
     def label(self, lab):
         self.out.append(lab + ':')
 
-    def temp(self):
+    def temp(self, typ):
         self.ntemp += 1
+        self.vars[f"t{self.ntemp}"] = typ
         return f"t{self.ntemp}"
 
     def new_label(self):
@@ -40,6 +50,9 @@ class Gen:
 
     def function(self, f):
         self.ntemp = self.nlabel = 0
+        self.vars = self.types.setdefault(fname(f['name']), {})
+        for p in f['params']:
+            self.vars[f"{p['name']}_{p['id']}"] = p['type']
         params = ', '.join(f"{p['name']}_{p['id']}" for p in f['params'])
         self.out.append(f"func {fname(f['name'])}({params})")
         self.block(f['body'])
@@ -56,6 +69,7 @@ class Gen:
         k = s['node']
         if k == 'VarDecl':
             v = self.expr(s['init'])
+            self.vars[f"{s['name']}_{s['id']}"] = s['type'] or s['init']['type']
             self.emit(f"{s['name']}_{s['id']} = {v}")
         elif k == 'IfStmt':
             c = self.expr(s['cond'])
@@ -88,7 +102,8 @@ class Gen:
                 self.emit(f"return {self.expr(s['value'])}")
         elif k == 'PrintStmt':
             v = self.expr(s['value'])
-            self.emit(f"print_{'bool' if s['value']['type'] == 'bool' else 'i32'} {v}")
+            kind = {'bool': 'bool', 'str': 'str'}.get(s['value']['type'], 'i32')
+            self.emit(f"print_{kind} {v}")
         elif k == 'ExprStmt':
             self.expr(s['expr'])
 
@@ -103,6 +118,9 @@ class Gen:
     def e_BoolLiteral(self, e):
         return '1' if e['value'] else '0'
 
+    def e_StringLiteral(self, e):
+        return quote(e['value'])
+
     def e_Identifier(self, e):
         return f"{e['name']}_{e['decl']}"
 
@@ -114,7 +132,7 @@ class Gen:
         if e['op'] == '-' and o['node'] == 'IntLiteral' and o['value'] == 2147483648:
             return '-2147483648'  # i32::MIN: the bare literal 2147483648 is not a valid 3AC constant
         v = self.expr(o)
-        t = self.temp()
+        t = self.temp(e['type'])
         self.emit(f"{t} = {e['op']} {v}")
         return t
 
@@ -124,7 +142,7 @@ class Gen:
             return self.short_circuit(e)
         l = self.expr(e['left'])
         r = self.expr(e['right'])
-        t = self.temp()
+        t = self.temp(e['type'])
         self.emit(f"{t} = {l} {op} {r}")
         return t
 
@@ -135,7 +153,7 @@ class Gen:
         l_short, l_end = self.new_label(), self.new_label()
         self.emit(f"{'ifFalse' if is_and else 'if'} {l} goto {l_short}")
         r = self.expr(e['right'])
-        t = self.temp()
+        t = self.temp(e['type'])
         self.emit(f"{t} = {r}")
         self.emit(f"goto {l_end}")
         self.label(l_short)
@@ -151,7 +169,7 @@ class Gen:
         if self.funcs[e['name']]['returnType'] is None:
             self.emit(call)
             return None
-        t = self.temp()
+        t = self.temp(e['type'])
         self.emit(f"{t} = {call}")
         return t
 
@@ -167,3 +185,10 @@ class Gen:
 def generate(ast):
     """AST (already analyzed by semantic.py) -> 3AC text."""
     return '\n'.join(Gen(ast).out)
+
+
+def generate_with_types(ast):
+    """Like generate(), plus {3AC function name: {name: type}} for every variable, parameter
+    and temporary (the code generator needs it to choose int or reference instructions)."""
+    g = Gen(ast)
+    return '\n'.join(g.out), g.types
