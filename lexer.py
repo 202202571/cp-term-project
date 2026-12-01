@@ -19,6 +19,9 @@ TOKEN_SPEC = [
     ('BLOCK_COMMENT', r'/\*.*?\*/'),
     ('LINE_COMMENT', r'//[^\n]*'),
     ('WS', r'[ \t\r\n]+'),
+    # "..." of printable ASCII; escapes \n \t \" \\ only. An unterminated string, a line
+    # break, another escape or a non-ASCII character inside makes `"` an ERROR_CHAR.
+    ('STRING', r'"(?:[ !#-\[\]-~]|\\[nt"\\])*"'),
     ('ARROW', r'->'),
     ('EQ', r'=='),
     ('NEQ', r'!='),
