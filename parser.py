@@ -1,8 +1,17 @@
+import re
 from collections import namedtuple
 
 Token = namedtuple('Token', ['kind', 'value', 'line'])
 
-EXPR_START = {'ID', 'INT', 'TRUE', 'FALSE', 'LPAREN', 'MINUS', 'NOT'}
+EXPR_START = {'ID', 'INT', 'STRING', 'TRUE', 'FALSE', 'LPAREN', 'MINUS', 'NOT'}
+# `str` is a type name, not a keyword: it is an ID token, so `str` can still name a variable
+TYPE_NAMES = {'str'}
+ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}
+
+
+def unescape(lexeme):
+    """STRING token text (with quotes) -> the characters it stands for."""
+    return re.sub(r'\\(.)', lambda m: ESCAPES[m.group(1)], lexeme[1:-1])
 STMT_START = {'LET', 'IF', 'WHILE', 'RETURN', 'PRINT'} | EXPR_START
 EQUALITY_OPS = {'EQ', 'NEQ', 'LT', 'LE', 'GT', 'GE'}
 
@@ -110,6 +119,8 @@ class Parser:
         self.enter('type')
         if self.cur().kind in ('I32', 'BOOL'):
             tok = self.match(self.cur().kind)
+        elif self.at('ID') and self.cur().value in TYPE_NAMES:
+            tok = self.match('ID')
         else:
             self.error()
         self.exit()
@@ -322,6 +333,9 @@ class Parser:
         elif k == 'INT':
             tok = self.match('INT')
             node = {"node": "IntLiteral", "value": int(tok.value), "type": None}
+        elif k == 'STRING':
+            tok = self.match('STRING')
+            node = {"node": "StringLiteral", "value": unescape(tok.value), "type": None}
         elif k in ('TRUE', 'FALSE'):
             tok = self.match(k)
             node = {"node": "BoolLiteral", "value": k == 'TRUE', "type": None}

@@ -1,0 +1,4 @@
+fn main() {
+    print("a;b // c /* d */ $0 @#%");
+    print("spaces   inside" + "  and  " + "out");
+}

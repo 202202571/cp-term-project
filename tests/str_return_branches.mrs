@@ -1,0 +1,12 @@
+fn pick(b: bool) -> str {
+    if b {
+        return "yes";
+    } else {
+        return "no";
+    }
+}
+
+fn main() {
+    print(pick(true));
+    print(pick(false));
+}

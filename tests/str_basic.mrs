@@ -1,0 +1,11 @@
+fn greet(name: str) -> str {
+    return "Hi, " + name;
+}
+
+fn main() {
+    let s: str = "hello world";
+    let str = 5;
+    print(s);
+    print(greet("Mini-Rust // not a comment"));
+    print(str);
+}
