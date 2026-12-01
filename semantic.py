@@ -14,7 +14,7 @@ COMPARE = {'==', '!=', '<', '<=', '>', '>='}
 ARITH = {'+', '-', '*', '/'}
 LOGIC = {'&&', '||'}
 ADDABLE = {'i32', 'str'}     # `+` adds i32s or concatenates strs
-EQUATABLE = {'i32', 'bool'}  # `==` / `!=`; str is not compared
+EQUATABLE = {'i32', 'bool', 'str'}  # `==` / `!=`; strs compare by content (String.equals)
 
 
 class SemanticError(Exception):

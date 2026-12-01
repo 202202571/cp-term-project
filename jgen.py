@@ -29,6 +29,7 @@ from tac import fname
 DESC = {'i32': 'I', 'bool': 'Z', 'str': 'Ljava/lang/String;', None: 'V'}
 PRINT_DESC = {'print_i32': 'I', 'print_bool': 'Z', 'print_str': 'Ljava/lang/String;'}
 CONCAT = 'invokevirtual java/lang/String concat (Ljava/lang/String;)Ljava/lang/String;'
+EQUALS = 'invokevirtual java/lang/String equals (Ljava/lang/Object;)Z'  # content, not reference
 MAIN_DESC = '([Ljava/lang/String;)V'
 ARITH = {'+': 'iadd', '-': 'isub', '*': 'imul', '/': 'idiv'}
 CMP = {'==': 'if_icmpeq', '!=': 'if_icmpne', '<': 'if_icmplt',
@@ -293,6 +294,12 @@ class JGen:
         elif rhs[1] in ARITH:                                # x = a op b
             self.load_pair(*rhs)
             self.ins(ARITH[rhs[1]], -1)
+        elif self.is_str(rhs[0]):                            # x = a == b / a != b on strs
+            self.load_pair(*rhs)
+            self.ins(EQUALS, -1)                             # leaves 1 / 0 already
+            if rhs[1] == '!=':
+                self.ins('iconst_1', +1)
+                self.ins('ixor', -1)
         else:                                                # x = a < b  -> 0 / 1
             l_true, l_end = self.new_label(), self.new_label()
             self.load_pair(*rhs)
@@ -330,6 +337,12 @@ class JGen:
                 and n[:2] in (['if', w[0]], ['ifFalse', w[0]])):
             return False
         a, op, b = w[2:]
+        if self.is_str(a):                       # strs (== / !=): equals, then test its 1 / 0
+            self.load_pair(a, op, b)
+            self.ins(EQUALS, -1)
+            jump_if_equal = (n[0] == 'if') == (op == '==')
+            self.ins(f"{'ifne' if jump_if_equal else 'ifeq'} {n[3]}", -1)
+            return True
         jump = CMP[op if n[0] == 'if' else NEGATE[op]]
         if b == '0':                             # compare with zero: one operand
             self.load(a)

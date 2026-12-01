@@ -1,0 +1,30 @@
+// == / != on strs compare the characters (String.equals), not the references
+fn same(a: str, b: str) -> bool {
+    return a == b;
+}
+
+fn main() {
+    let ab = "a" + "b";
+    print(ab == "ab");
+    print(ab != "ab");
+    print("x" == "y");
+    print("x" != "y");
+    print(same(ab, "a" + "b"));
+    let mut n = 0;
+    let mut s = "";
+    while s != "aaa" {
+        s = s + "a";
+        n = n + 1;
+    }
+    print(n);
+    if ab == "ab" {
+        print("eq");
+    } else {
+        print("ne");
+    }
+    if "" != "" {
+        print("bad");
+    }
+    let flag = "" == "";
+    print(flag);
+}
