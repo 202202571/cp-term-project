@@ -1,7 +1,10 @@
 """3AC (11) -> JVM assembly for Krakatau v1 (12).
 
 Reads the 3AC text from tac.py line by line; the AST (09) supplies what 3AC does not
-carry: each function's parameter / return types for its descriptor.
+carry: each function's parameter / return types for its descriptor, and tac.py's type
+table the type of every 3AC name (a str lives in a reference slot: aload / astore).
+String literals are swapped for placeholders `$0, $1, ...` before a function is translated,
+so that the 3AC can still be split on spaces; `$k` is loaded with `ldc "..."`.
 Slots: parameters first (fixed by the calling convention); then every other variable and
 stored temporary, the most frequently named first so they get the 1-byte slots 0-3.
 
@@ -23,7 +26,9 @@ from collections import Counter
 
 from tac import fname
 
-DESC = {'i32': 'I', 'bool': 'Z', None: 'V'}
+DESC = {'i32': 'I', 'bool': 'Z', 'str': 'Ljava/lang/String;', None: 'V'}
+PRINT_DESC = {'print_i32': 'I', 'print_bool': 'Z', 'print_str': 'Ljava/lang/String;'}
+CONCAT = 'invokevirtual java/lang/String concat (Ljava/lang/String;)Ljava/lang/String;'
 MAIN_DESC = '([Ljava/lang/String;)V'
 ARITH = {'+': 'iadd', '-': 'isub', '*': 'imul', '/': 'idiv'}
 CMP = {'==': 'if_icmpeq', '!=': 'if_icmpne', '<': 'if_icmplt',
@@ -37,6 +42,9 @@ VAR_RE = re.compile(r'[A-Za-z_]\w*_(\d+)$')
 CONST_RE = re.compile(r'-?\d+$')
 LABEL_RE = re.compile(r'L(\d+)$')
 FUNC_RE = re.compile(r'func (\w+)\((.*)\)$')
+STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')  # a 3AC string literal (tac.py quote())
+PLACEHOLDER_RE = re.compile(r'\$(\d+)')
+ONE_OPERAND = ('if', 'ifFalse', 'param', 'return', 'print_i32', 'print_bool', 'print_str')
 
 
 def descriptor(f):
@@ -72,7 +80,7 @@ def fold(body):
     known, out = {}, []
     for w in words:
         expr = len(w) > 2 and w[1] == '=' and w[2] != 'call'
-        if w[0] in ('if', 'ifFalse', 'param', 'return', 'print_i32', 'print_bool'):
+        if w[0] in ONE_OPERAND:
             w[1:2] = [known.get(v, v) for v in w[1:2]]
         elif expr:
             w[2:] = [known.get(v, v) for v in w[2:]]
@@ -103,7 +111,7 @@ def reachable(body):
 
 def operands(w):
     """The values a split 3AC line reads, in the order its code needs them on the stack."""
-    if w[0] in ('if', 'ifFalse', 'param', 'return', 'print_i32', 'print_bool'):
+    if w[0] in ONE_OPERAND:
         return w[1:2]
     if len(w) > 2 and w[1] == '=' and w[2] != 'call':
         return [w[3]] if len(w) == 4 else w[2::2]           # unary: the operand follows the operator
@@ -187,8 +195,19 @@ class Method:
 
 
 class JGen:
-    def __init__(self, ast):
+    def __init__(self, ast, types):
         self.funcs = {fname(f['name']): f for f in ast['functions']}
+        self.all_types = types                   # 3AC function name -> {3AC name: type}
+
+    def type_of(self, v):
+        if PLACEHOLDER_RE.fullmatch(v):
+            return 'str'
+        if CONST_RE.match(v):
+            return 'i32'
+        return self.types.get(v, 'i32')
+
+    def is_str(self, v):
+        return self.type_of(v) == 'str'
 
     # ---- emission with stack tracking ----
 
@@ -207,19 +226,24 @@ class JGen:
     def load(self, v):
         if v in self.m.on_stack:                 # already there (see schedule)
             return
-        if CONST_RE.match(v):
+        m = PLACEHOLDER_RE.fullmatch(v)
+        if m:
+            self.ins(f'ldc {self.strings[int(m.group(1))]}', +1)
+        elif CONST_RE.match(v):
             self.ins(push_const(int(v)), +1)
         else:
-            self.ins(slot_op('iload', self.m.slots[v]), +1)
+            self.ins(slot_op('aload' if self.is_str(v) else 'iload', self.m.slots[v]), +1)
 
     def load_pair(self, a, op, b):
         self.load(a)
         self.load(b)
-        if b in self.m.on_stack and a not in self.m.on_stack and op not in ('+', '*', '==', '!='):
+        # +, *, ==, != on ints do not care about the order; str + str (concatenation) does
+        commutes = op in ('+', '*', '==', '!=') and not self.is_str(a)
+        if b in self.m.on_stack and a not in self.m.on_stack and not commutes:
             self.ins('swap')                     # b was there first: restore the order a, b
 
     def store(self, name):
-        self.ins(slot_op('istore', self.m.slots[name]), -1)
+        self.ins(slot_op('astore' if self.is_str(name) else 'istore', self.m.slots[name]), -1)
 
     # ---- 3AC instructions ----
 
@@ -241,14 +265,14 @@ class JGen:
                 self.ins('return')
             else:
                 self.load(w[1])
-                self.ins('ireturn', -1)
-        elif w[0] in ('print_i32', 'print_bool'):
+                self.ins('areturn' if self.is_str(w[1]) else 'ireturn', -1)
+        elif w[0] in PRINT_DESC:
             swap = w[1] in self.m.on_stack                   # value is below the PrintStream
             self.ins('getstatic java/lang/System out Ljava/io/PrintStream;', +1)
             if swap:
                 self.ins('swap')
             self.load(w[1])
-            self.ins(f"invokevirtual java/io/PrintStream println ({'I' if w[0] == 'print_i32' else 'Z'})V", -2)
+            self.ins(f"invokevirtual java/io/PrintStream println ({PRINT_DESC[w[0]]})V", -2)
 
     def assign(self, x, rhs):
         if rhs[0] == 'call':                                 # x = call f, n
@@ -263,6 +287,9 @@ class JGen:
                 self.load(rhs[1])                            # operand first: it may be on the stack
                 self.ins('iconst_1', +1)
                 self.ins('ixor', -1)                         # !y == y ^ 1
+        elif rhs[1] == '+' and self.is_str(x):               # x = a + b on strs: a.concat(b)
+            self.load_pair(*rhs)
+            self.ins(CONCAT, -1)
         elif rhs[1] in ARITH:                                # x = a op b
             self.load_pair(*rhs)
             self.ins(ARITH[rhs[1]], -1)
@@ -342,15 +369,25 @@ class JGen:
     def method(self, header, body):
         name = FUNC_RE.match(header).group(1)
         f = self.funcs[name]
+        self.types = self.all_types.get(name, {})
+        self.strings = []                        # placeholder $k -> the literal "..."
+
+        def hide(match):
+            self.strings.append(match.group())
+            return f'${len(self.strings) - 1}'
+        body = [STRING_RE.sub(hide, line) for line in body]
         body = reachable(fold(body))
         self.m = Method(f, header, body)
         self.lines(body)
         last = self.m.code[-1].split()[0] if self.m.code else ''
-        if last not in ('return', 'ireturn', 'goto'):
+        if last not in ('return', 'ireturn', 'areturn', 'goto'):
             # 09 guarantees no path falls through here; the JVM still needs the code not to end
             # on a label (e.g. after if/else that both return), so close it with a dead return
             if f['returnType'] is None:
                 self.ins('return')
+            elif f['returnType'] == 'str':
+                self.ins('aconst_null', +1)
+                self.ins('areturn', -1)
             else:
                 self.ins('iconst_0', +1)
                 self.ins('ireturn', -1)
@@ -363,12 +400,14 @@ class JGen:
 
     def code_comment(self, line):
         if not line.endswith(':'):
-            self.m.code.append(f'        ; {line.strip()}')
+            text = PLACEHOLDER_RE.sub(lambda m: self.strings[int(m.group(1))], line.strip())
+            self.m.code.append(f'        ; {text}')
 
 
-def generate(ast, tac_text):
-    """AST (from semantic.py) + 3AC text (from tac.py) -> Main.j text."""
-    g = JGen(ast)
+def generate(ast, tac_text, types=None):
+    """AST (from semantic.py) + 3AC text and type table (from tac.py) -> Main.j text.
+    Without a type table every 3AC name is taken as an int."""
+    g = JGen(ast, types or {})
     out = ['.version 49 0', '.class public Main', '.super java/lang/Object', '']
     header, body = None, []
     for line in tac_text.split('\n'):

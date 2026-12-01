@@ -14,7 +14,7 @@ import threading
 from lexer import tokenize, format_tokens
 from parser import Token, parse
 from semantic import analyze
-from tac import generate as gen_tac
+from tac import generate_with_types as gen_tac
 from jgen import generate as gen_j
 
 STUDENT_ID = '202202571'
@@ -67,12 +67,12 @@ def compile_to(src, out_dir, paths, lines):
     write(paths['ast'], json.dumps(ast, indent=2, ensure_ascii=False) + '\n')
     say('INFO', f"AST 파일 생성 완료: {paths['ast']}")
 
-    tac = gen_tac(ast)
+    tac, types = gen_tac(ast)  # types: the int / str type of each 3AC name, for jgen
     write(paths['tac'], tac)
     say('INFO', f"3AC 파일 생성 완료: {paths['tac']}")
 
     say('INFO', '컴파일 중...')
-    write(paths['j'], gen_j(ast, tac))
+    write(paths['j'], gen_j(ast, tac, types))
     say('INFO', f"어셈블리 파일 생성 완료: {paths['j']}")
 
     say('INFO', 'Class 파일 생성 중 (Krakatau 실행 중)...')
