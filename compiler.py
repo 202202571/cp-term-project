@@ -5,9 +5,10 @@ Each stage writes its file only when it succeeds; on a lexical / syntax / semant
 the log is written and the run stops. Outputs of an earlier run in the same folder are
 removed first, so a failed run never leaves a stale ast.json / Main.class behind.
 """
+import contextlib
+import io
 import json
 import os
-import subprocess
 import sys
 import threading
 
@@ -19,7 +20,7 @@ from jgen import generate as gen_j
 
 STUDENT_ID = '202202571'
 HERE = os.path.dirname(os.path.abspath(__file__))
-ASSEMBLER = os.path.join(HERE, 'krakatau_v1', 'assemble.py')
+KRAKATAU = os.path.join(HERE, 'krakatau_v1')  # holds the Krakatau package
 
 
 def say(tag, msg):
@@ -29,6 +30,28 @@ def say(tag, msg):
 def write(path, text):
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
+
+
+def assemble(j_text, class_path):
+    """Main.j text -> Main.class, with Krakatau's assembler called in this process.
+
+    Running krakatau_v1/assemble.py as a subprocess costs a second Python start-up plus its
+    unused imports (script_util); this is what it does for one file, without them.
+    Imported here, not at the top: a run that stops at an error never loads it.
+    """
+    if KRAKATAU not in sys.path:
+        sys.path.insert(0, KRAKATAU)
+    from Krakatau.assembler import parse
+    shown = io.StringIO()  # Krakatau prints what went wrong; the log should carry it
+    try:
+        with contextlib.redirect_stdout(shown), contextlib.redirect_stderr(shown):
+            classes = list(parse.assemble(j_text.replace('\t', '  ') + '\n', 'Main.j', fatal=True))
+    except Exception as e:
+        raise RuntimeError(shown.getvalue().strip() or f'{type(e).__name__}: {e}') from e
+    if len(classes) != 1:
+        raise ValueError(f'expected 1 class, got {len(classes)}')
+    with open(class_path, 'wb') as f:
+        f.write(classes[0][1])
 
 
 def compile_to(src, out_dir, paths, lines):
@@ -72,15 +95,16 @@ def compile_to(src, out_dir, paths, lines):
     say('INFO', f"3AC 파일 생성 완료: {paths['tac']}")
 
     say('INFO', '컴파일 중...')
-    write(paths['j'], gen_j(ast, tac, types))
+    j_text = gen_j(ast, tac, types)
+    write(paths['j'], j_text)
     say('INFO', f"어셈블리 파일 생성 완료: {paths['j']}")
 
     say('INFO', 'Class 파일 생성 중 (Krakatau 실행 중)...')
-    r = subprocess.run([sys.executable, ASSEMBLER, '-out', paths['class'], paths['j']],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if r.returncode != 0 or not os.path.exists(paths['class']):
+    try:
+        assemble(j_text, paths['class'])
+    except Exception as e:
         # after a successful 09 this cannot happen unless the compiler itself has a bug
-        detail = r.stdout.decode('utf-8', 'replace').strip().replace('\n', ' | ')
+        detail = f'{type(e).__name__}: {e}'.strip().replace('\n', ' | ')
         lines.append(f'ERROR at 0: Krakatau failed: {detail}')
         say('ERROR', 'Krakatau 실패 (로그 참고)')
         return False
