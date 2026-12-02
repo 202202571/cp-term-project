@@ -9,12 +9,15 @@ Slots: parameters first (fixed by the calling convention); then every other vari
 stored temporary, the most frequently named first so they get the 1-byte slots 0-3.
 
 Size optimizations (the .tac itself is unchanged):
-  - an operation on constants is computed at compile time (never a division by zero);
+  - an operation on constants is computed at compile time (never a division by zero), and a
+    variable assigned only once, to a constant, is replaced by that constant;
   - a comparison used only by the next if / ifFalse becomes one conditional branch
     (`ifXX` when comparing with 0);
   - a temporary read only once stays on the operand stack (no istore / iload) when it is
     consumed in stack order before the next 3AC label or jump;
   - `t = v +- c` followed by `v = t` becomes `iinc`;
+  - an if / ifFalse on a constant becomes a goto or is dropped, so the branch never taken is
+    not translated; a goto to the next line and labels no jump targets are dropped too;
   - 3AC lines that cannot be reached from the function entry are not translated.
 Variables are loaded by the 3AC line that reads them, and the 3AC order is kept.
 Between 3AC instructions the stack holds only pending `param`s and such temporaries (at a
@@ -74,10 +77,18 @@ def evaluate(rhs):
     return str(wrap(int(FOLD[op](a, b))))
 
 
+def constant(rhs):
+    """The constant a right-hand side comes to (`c` itself, or `op c` / `c op c`), else None."""
+    return rhs[0] if len(rhs) == 1 and CONST_RE.match(rhs[0]) else evaluate(rhs)
+
+
 def fold(body):
-    """Constant folding: a temp computed from constants is replaced by its value."""
+    """Constant folding and propagation: a temp or variable assigned once, to a constant (or
+    to an operation on constants), is replaced by that value everywhere and its line dropped.
+    A 3AC line always follows the line that assigns what it reads (`let` needs an initializer),
+    and a parameter is never assigned, so one pass in order is enough."""
     words = [line.split() for line in body]
-    defs = Counter(w[0] for w in words if len(w) > 2 and w[1] == '=' and TEMP_RE.match(w[0]))
+    defs = Counter(w[0] for w in words if len(w) > 2 and w[1] == '=')
     known, out = {}, []
     for w in words:
         expr = len(w) > 2 and w[1] == '=' and w[2] != 'call'
@@ -85,7 +96,7 @@ def fold(body):
             w[1:2] = [known.get(v, v) for v in w[1:2]]
         elif expr:
             w[2:] = [known.get(v, v) for v in w[2:]]
-        value = evaluate(w[2:]) if expr and defs[w[0]] == 1 else None  # && / || set theirs twice
+        value = constant(w[2:]) if expr and defs[w[0]] == 1 else None  # && / || set theirs twice
         if value is None:
             out.append(' '.join(w))
         else:
@@ -108,6 +119,38 @@ def reachable(body):
         if w[0] not in ('goto', 'return'):                   # these never fall through
             todo.append(i + 1)
     return [line for i, line in enumerate(body) if i in seen]
+
+
+def decide_branches(body):
+    """A branch on a constant is always taken (-> goto) or never taken (dropped)."""
+    out = []
+    for line in body:
+        w = line.split()
+        if w[0] in ('if', 'ifFalse') and CONST_RE.match(w[1]):
+            if (int(w[1]) != 0) == (w[0] == 'if'):
+                out.append(f'goto {w[3]}')
+            continue
+        out.append(line)
+    return out
+
+
+def tidy(body):
+    """Drops a goto to the next line (labels may sit between) and labels no jump targets."""
+    def is_label(line):
+        return line.strip().endswith(':')
+
+    def falls_into(i, label):
+        j = i + 1
+        while j < len(body) and is_label(body[j]):
+            if body[j].strip()[:-1] == label:
+                return True
+            j += 1
+        return False
+
+    kept = [line for i, line in enumerate(body)
+            if not (line.split()[0] == 'goto' and falls_into(i, line.split()[1]))]
+    used = {line.split()[-1] for line in kept if line.split()[0] in ('goto', 'if', 'ifFalse')}
+    return [line for line in kept if not is_label(line) or line.strip()[:-1] in used]
 
 
 def operands(w):
@@ -389,7 +432,7 @@ class JGen:
             self.strings.append(match.group())
             return f'${len(self.strings) - 1}'
         body = [STRING_RE.sub(hide, line) for line in body]
-        body = reachable(fold(body))
+        body = tidy(reachable(decide_branches(fold(body))))
         self.m = Method(f, header, body)
         self.lines(body)
         last = self.m.code[-1].split()[0] if self.m.code else ''

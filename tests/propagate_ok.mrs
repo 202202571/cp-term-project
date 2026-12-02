@@ -1,0 +1,43 @@
+// a variable assigned once, to a constant, is replaced by it: output must not change
+fn loud(n: i32) -> bool { print(n); return true; }
+fn twice(n: i32) -> i32 { let k = 2; return n * k; }
+
+fn main() {
+    let x = 2 + 3;
+    print(x * 2);                               // 10
+    let a = 7;
+    let b = a * 6;
+    print(b);                                   // 42
+    let t = true;
+    if t { print(1); } else { print(2); }
+    let f = false;
+    while f { print(3); }
+    let n = 3;
+    let mut i = 0;
+    while i < n { print(i); i = i + 1; }        // i changes, n does not
+    let mut m = 5;
+    m = m + 1;
+    print(m);                                   // reassigned: not a constant
+    let big = 2147483647;
+    print(big + 1);                             // wraps
+    let neg = -2147483648;
+    print(neg - 1);                             // wraps
+    let d = 0;
+    if d == 0 { print(100); } else { print(1 / d); }    // 1 / d is never run
+    let z = 10 / 5;
+    print(z);
+    print(twice(21));
+    let s = a - 7;
+    print(5 / (s + 1));                         // s is 0, the divisor is 1
+    if x == 5 { let y = x + 1; print(y); }
+    let c = 1;
+    let e = c + c + c;
+    print(e);
+    let mut j = 0;
+    while j < 2 { let q = 4; print(q + j); j = j + 1; }  // q is defined in every round
+    let p = true;
+    print(p || loud(9));                        // loud is never called
+    let mut w = 1;
+    while w < 4 { w = w * 2; }
+    print(w);
+}

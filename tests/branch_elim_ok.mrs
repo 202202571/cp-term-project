@@ -1,0 +1,33 @@
+// a branch on a constant condition is decided at compile time: output must not change
+fn loud(n: i32) -> bool { print(n); return true; }
+
+fn pick(n: i32) -> i32 {
+    if 1 < 2 { return n + 1; } else { return n - 1; }
+}
+
+fn pick2(n: i32) -> i32 {
+    if 2 > 3 { return 0; }
+    return n * 2;
+}
+
+fn main() {
+    if 2 * 2 == 4 { print(1); } else { print(2); }
+    if 2 * 2 == 5 { print(3); } else { print(4); }
+    if 1 > 2 { print(5); }
+    if true { print(6); }
+    if false { print(7); } else if 3 == 3 { print(8); } else { print(9); }
+    let mut i = 0;
+    while 1 > 2 { i = i + 100; print(i); }
+    while i < 3 { if 2 > 1 { i = i + 1; } else { i = i + 10; } }
+    print(i);
+    print(pick(10));
+    print(pick2(10));
+    print(true || loud(1));                 // loud is never called
+    print(false && loud(2));                // loud is never called
+    print(false || loud(3));                // loud is called
+    print(true && loud(4));                 // loud is called
+    if 2147483647 + 1 < 0 { print(10); }    // the wrapped value is negative: taken
+    let mut k = 0;
+    while k < 2 { while 3 < 2 { print(99); } k = k + 1; }
+    print(k);
+}
