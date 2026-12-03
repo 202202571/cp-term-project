@@ -8,7 +8,7 @@
 | 4 | 문자열 지원 | 언어 확장 | 구현 완료 | main에 병합됨 (PR #4, 커밋 `a725ad3`) |
 | 5 | 배열 지원 | 언어 확장 | 구현 완료 | main에 병합됨 (PR #8, 커밋 `030c5a2`) |
 | 6 | 실수형 지원 | 언어 확장 | 보류 | 마감 전 보류 (이유는 본문) |
-| 7 | 반복문 추가 (for, loop, break, continue) | 언어 확장 | 계획됨 | — |
+| 7 | 반복문 추가 (for, loop, break, continue) | 언어 확장 | 구현 완료 | main에 병합됨 (PR #9, 커밋 `d399db2`) |
 
 **크기 수치 기준** (저장소 `OPTIMIZATIONS.md`와 같음)
 - `Main.class` 파일 전체 크기(바이트)
@@ -475,7 +475,7 @@ fn main() {
 
 ---
 
-## 7. 반복문 추가 (for, loop, break, continue) — 계획됨
+## 7. 반복문 추가 (for, loop, break, continue) — 구현 완료
 
 **기능명**
 ```
@@ -495,14 +495,56 @@ fn main() {
 2. 파서: forStmt(for 이름 in 식..식 블록), loopStmt(loop 블록), breakStmt, continueStmt 추가, STMT_START에 등록
 3. 타입 규칙(semantic.py):
    - for의 범위 양쪽은 i32, 반복 변수는 본문에서만 보이는 불변 i32
-   - break/continue가 반복문 밖에 있으면 오류
+   - break/continue가 반복문 밖에 있으면 오류 (OUTSIDE_LOOP). while에서도 break/continue 사용 가능
    - always_returns: break가 없는 loop는 함수 끝에 도달하지 않는 것으로 처리
 4. IR(tac.py): 반복문마다 (continue 라벨, break 라벨)을 스택에 넣고 break/continue는 해당 라벨로 goto. 새 3AC 명령은 추가하지 않는다.
-   - for: i = a; end = b; Ltop: ifFalse i < end goto Lend; 본문; Lcont: i = i + 1; goto Ltop; Lend:
+   - for: i = a; end = b; Ltop: t = i < end; ifFalse t goto Lend; 본문; Lcont: i = i + 1; goto Ltop; Lend:
    - loop: Ltop: 본문; goto Ltop; Lend:
-   - 범위 끝(b)은 한 번만 계산해 임시변수에 저장 (Rust와 같은 의미)
-5. 코드 생성(jgen.py): 3AC 형태가 기존과 같아 수정할 필요가 거의 없다. i = i + 1은 iinc로, 조건은 if_icmpge 한 명령으로 번역되고, break 뒤의 코드는 reachable이 제거한다.
-검증: 중첩 반복문의 break/continue, 빈 범위(for i in 5..3), 범위 끝이 바뀌는 경우를 tests에 추가하고 tac_run.py와 실행 결과를 비교한다.
+   - 범위 끝(b)은 한 번만 계산 (Rust와 같은 의미). 값이 바뀔 수 있는 변수(let mut)일 때만 임시변수에 복사하고, 상수·매개변수·mut가 아닌 변수는 그대로 사용
+5. 코드 생성(jgen.py): 3AC 형태가 기존과 같아 수정하지 않았다. i = i + 1은 iinc로, 조건은 if_icmpge 한 명령으로 번역되고, break 뒤의 코드는 reachable이 제거한다.
 ```
 
-**진행 상태:** 계획됨
+**진행 상태:** 구현 완료
+
+**검증 결과**
+```
+- 정답 기준: 같은 .tac를 3AC 실행기(tac_run.py)로 실행한 출력과 java 실행 출력을 비교 (tests/check.sh). 배열을 함께 쓰는 테스트는 직접 적은 .expected와 비교
+- 정상 테스트 3개: 출력 전부 일치, -Xverify:all 통과. 빈 범위 for i in 5..3은 아무것도 출력하지 않고, 범위 끝 변수가 본문에서 바뀌어도 처음 값(3)만큼만 반복하며, 중첩 반복문의 break는 안쪽 반복문만 빠져나옴
+- 오류 테스트 7개: 반복문 밖의 break/continue는 OUTSIDE_LOOP, 범위가 bool이면 TYPE_MISMATCH, 반복 변수에 대입하면 IMMUTABLE_ASSIGN, 반복문 밖에서 반복 변수를 쓰면 UNDECLARED_VAR
+- 무작위 생성 프로그램 300개(for, loop, while, break, continue 포함): 출력과 종료 코드가 3AC 실행기와 전부 일치
+- 반복문을 쓰지 않는 기존 프로그램 63개: tokens/log/ast/tac/Main.j/Main.class가 반복문 추가 전과 바이트 단위로 같음
+```
+
+**동작 예시 코드**
+```
+fn sum(n: i32) -> i32 {
+    let mut s = 0;
+    for i in 0..n { s = s + i; }
+    return s;
+}
+
+fn first_over(limit: i32) -> i32 {
+    let mut k = 0;
+    loop {
+        k = k + 1;
+        if k * k > limit { break; }
+    }
+    return k;
+}
+
+fn main() {
+    print(sum(5));              // 10
+    print(first_over(50));      // 8
+    for i in 0..10 {
+        if i == 2 { continue; }
+        if i == 5 { break; }
+        print(i);               // 0 1 3 4
+    }
+    for j in 5..3 { print(j); } // 빈 범위: 출력 없음
+    let mut m = 3;
+    for q in 0..m {
+        m = m - 1;
+        print(q * 10 + m);      // 2 11 20 (범위 끝은 처음 한 번만 계산)
+    }
+}
+```
