@@ -1,0 +1,18 @@
+fn id(a: [i32]) -> [i32] {
+    return a;
+}
+
+fn main() {
+    let mut x = [1, 2, 3];
+    let y = id(x);
+    x[0] = 100;
+    print(y[0]);
+    print(x[0]);
+    let mut m = [5, 6];
+    let mut k = 0;
+    while k < 2 {
+        m[k] = m[k] * 10;
+        k = k + 1;
+    }
+    print(m[0] + m[1]);
+}
