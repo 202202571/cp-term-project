@@ -5,6 +5,10 @@ carry: each function's parameter / return types for its descriptor, and tac.py's
 table the type of every 3AC name (a str lives in a reference slot: aload / astore).
 String literals are swapped for placeholders `$0, $1, ...` before a function is translated,
 so that the 3AC can still be split on spaces; `$k` is loaded with `ldc "..."`.
+Arrays ([i32]) are references too. Their element lines are rewritten on the way in, so that
+every line still splits into names and operators: `a[i] = v` -> `setelem a i v` and
+`t = a[i]` -> `t = a @ i` (`@` reads an element); `t = newarray n`, `t = len a` and
+`x = copy a` (clone) keep their 3AC form.
 Slots: parameters first (fixed by the calling convention); then every other variable and
 stored temporary, the most frequently named first so they get the 1-byte slots 0-3.
 
@@ -29,7 +33,10 @@ from collections import Counter
 
 from tac import fname
 
-DESC = {'i32': 'I', 'bool': 'Z', 'str': 'Ljava/lang/String;', None: 'V'}
+DESC = {'i32': 'I', 'bool': 'Z', 'str': 'Ljava/lang/String;', '[i32]': '[I', None: 'V'}
+REFERENCE = {'str', '[i32]'}                 # aload / astore / areturn instead of the i- forms
+ARRAY_OPS = {'newarray': ['newarray int'], 'len': ['arraylength'],
+             'copy': ['invokevirtual [I clone ()Ljava/lang/Object;', 'checkcast [I']}
 PRINT_DESC = {'print_i32': 'I', 'print_bool': 'Z', 'print_str': 'Ljava/lang/String;'}
 CONCAT = 'invokevirtual java/lang/String concat (Ljava/lang/String;)Ljava/lang/String;'
 EQUALS = 'invokevirtual java/lang/String equals (Ljava/lang/Object;)Z'  # content, not reference
@@ -49,6 +56,19 @@ FUNC_RE = re.compile(r'func (\w+)\((.*)\)$')
 STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')  # a 3AC string literal (tac.py quote())
 PLACEHOLDER_RE = re.compile(r'\$(\d+)')
 ONE_OPERAND = ('if', 'ifFalse', 'param', 'return', 'print_i32', 'print_bool', 'print_str')
+SET_RE = re.compile(r'(\s*)(\S+)\[(\S+)\] = (\S+)$')      # a[i] = v
+GET_RE = re.compile(r'(\s*)(\S+) = (\S+)\[(\S+)\]$')      # t = a[i]
+
+
+def split_elements(line):
+    """3AC element lines -> forms whose parts are separated by spaces (see the docstring)."""
+    m = SET_RE.match(line)
+    if m:
+        return f'{m.group(1)}setelem {m.group(2)} {m.group(3)} {m.group(4)}'
+    m = GET_RE.match(line)
+    if m:
+        return f'{m.group(1)}{m.group(2)} = {m.group(3)} @ {m.group(4)}'
+    return line
 
 
 def descriptor(f):
@@ -63,7 +83,7 @@ def wrap(n):
 
 def evaluate(rhs):
     """The value of `op c` / `c op c` as a 3AC constant; None if it must be left to run time."""
-    if len(rhs) == 2 and CONST_RE.match(rhs[1]):
+    if len(rhs) == 2 and rhs[0] in ('-', '!') and CONST_RE.match(rhs[1]):  # not `newarray 3`
         c = wrap(int(rhs[1]))
         return str(wrap(-c) if rhs[0] == '-' else c ^ 1)
     if len(rhs) != 3 or not (CONST_RE.match(rhs[0]) and CONST_RE.match(rhs[2])):
@@ -94,6 +114,8 @@ def fold(body):
         expr = len(w) > 2 and w[1] == '=' and w[2] != 'call'
         if w[0] in ONE_OPERAND:
             w[1:2] = [known.get(v, v) for v in w[1:2]]
+        elif w[0] == 'setelem':                              # setelem a i v
+            w[1:4] = [known.get(v, v) for v in w[1:4]]
         elif expr:
             w[2:] = [known.get(v, v) for v in w[2:]]
         value = constant(w[2:]) if expr and defs[w[0]] == 1 else None  # && / || set theirs twice
@@ -157,6 +179,8 @@ def operands(w):
     """The values a split 3AC line reads, in the order its code needs them on the stack."""
     if w[0] in ONE_OPERAND:
         return w[1:2]
+    if w[0] == 'setelem':                                    # iastore wants a, i, v
+        return w[1:4]
     if len(w) > 2 and w[1] == '=' and w[2] != 'call':
         return [w[3]] if len(w) == 4 else w[2::2]           # unary: the operand follows the operator
     return []
@@ -253,6 +277,9 @@ class JGen:
     def is_str(self, v):
         return self.type_of(v) == 'str'
 
+    def is_ref(self, v):
+        return self.type_of(v) in REFERENCE
+
     # ---- emission with stack tracking ----
 
     def ins(self, text, delta=0):
@@ -276,7 +303,7 @@ class JGen:
         elif CONST_RE.match(v):
             self.ins(push_const(int(v)), +1)
         else:
-            self.ins(slot_op('aload' if self.is_str(v) else 'iload', self.m.slots[v]), +1)
+            self.ins(slot_op('aload' if self.is_ref(v) else 'iload', self.m.slots[v]), +1)
 
     def load_pair(self, a, op, b):
         self.load(a)
@@ -287,7 +314,7 @@ class JGen:
             self.ins('swap')                     # b was there first: restore the order a, b
 
     def store(self, name):
-        self.ins(slot_op('astore' if self.is_str(name) else 'istore', self.m.slots[name]), -1)
+        self.ins(slot_op('astore' if self.is_ref(name) else 'istore', self.m.slots[name]), -1)
 
     # ---- 3AC instructions ----
 
@@ -309,7 +336,11 @@ class JGen:
                 self.ins('return')
             else:
                 self.load(w[1])
-                self.ins('areturn' if self.is_str(w[1]) else 'ireturn', -1)
+                self.ins('areturn' if self.is_ref(w[1]) else 'ireturn', -1)
+        elif w[0] == 'setelem':                              # a[i] = v
+            for v in w[1:4]:
+                self.load(v)
+            self.ins('iastore', -3)
         elif w[0] in PRINT_DESC:
             swap = w[1] in self.m.on_stack                   # value is below the PrintStream
             self.ins('getstatic java/lang/System out Ljava/io/PrintStream;', +1)
@@ -323,6 +354,13 @@ class JGen:
             self.call(rhs[1].rstrip(','), int(rhs[2]))
         elif len(rhs) == 1:                                  # x = y
             self.load(rhs[0])
+        elif rhs[0] in ARRAY_OPS:                            # newarray n / len a / copy a
+            self.load(rhs[1])
+            for text in ARRAY_OPS[rhs[0]]:
+                self.ins(text)                               # each leaves one value for the one read
+        elif len(rhs) == 3 and rhs[1] == '@':                # x = a @ i  (a[i])
+            self.load_pair(*rhs)
+            self.ins('iaload', -1)
         elif len(rhs) == 2:                                  # x = - y  /  x = ! y
             if rhs[0] == '-':
                 self.load(rhs[1])
@@ -431,7 +469,7 @@ class JGen:
         def hide(match):
             self.strings.append(match.group())
             return f'${len(self.strings) - 1}'
-        body = [STRING_RE.sub(hide, line) for line in body]
+        body = [split_elements(STRING_RE.sub(hide, line)) for line in body]
         body = tidy(reachable(decide_branches(fold(body))))
         self.m = Method(f, header, body)
         self.lines(body)
@@ -441,7 +479,7 @@ class JGen:
             # on a label (e.g. after if/else that both return), so close it with a dead return
             if f['returnType'] is None:
                 self.ins('return')
-            elif f['returnType'] == 'str':
+            elif f['returnType'] in REFERENCE:
                 self.ins('aconst_null', +1)
                 self.ins('areturn', -1)
             else:
@@ -457,6 +495,11 @@ class JGen:
     def code_comment(self, line):
         if not line.endswith(':'):
             text = PLACEHOLDER_RE.sub(lambda m: self.strings[int(m.group(1))], line.strip())
+            w = text.split()
+            if w[0] == 'setelem':                    # show the 3AC as it is in the .tac
+                text = f'{w[1]}[{w[2]}] = {w[3]}'
+            elif len(w) == 5 and w[3] == '@':
+                text = f'{w[0]} = {w[2]}[{w[4]}]'
             self.m.code.append(f'        ; {text}')
 
 
