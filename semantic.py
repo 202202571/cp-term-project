@@ -15,6 +15,8 @@ ARITH = {'+', '-', '*', '/'}
 LOGIC = {'&&', '||'}
 ADDABLE = {'i32', 'str'}     # `+` adds i32s or concatenates strs
 EQUATABLE = {'i32', 'bool', 'str'}  # `==` / `!=`; strs compare by content (String.equals)
+PRINTABLE = {'i32', 'bool', 'str'}  # print of an array is an error (as `{}` in Rust)
+ARRAY = '[i32]'
 
 
 class SemanticError(Exception):
@@ -142,8 +144,11 @@ class Analyzer:
                 got = t or 'no value'
                 self.fail(s, 'TYPE_MISMATCH', f"return expects {want} but got {got}")
         elif k == 'PrintStmt':
-            if self.expr(s['value']) is None:
+            t = self.expr(s['value'])
+            if t is None:
                 self.fail(s, 'TYPE_MISMATCH', 'print needs a value')
+            if t not in PRINTABLE:
+                self.fail(s, 'TYPE_MISMATCH', f"print cannot print {t}")
         elif k == 'ExprStmt':
             self.expr(s['expr'])
 
@@ -167,6 +172,37 @@ class Analyzer:
 
     def e_StringLiteral(self, e):
         return 'str'
+
+    def e_ArrayLiteral(self, e):
+        for x in e['elements']:
+            t = self.expr(x)
+            if t != 'i32':
+                self.fail(e, 'TYPE_MISMATCH', f"array element must be i32 but got {t or 'no value'}")
+        return ARRAY
+
+    def e_ArrayRepeat(self, e):
+        t = self.expr(e['value'])
+        if t != 'i32':
+            self.fail(e, 'TYPE_MISMATCH', f"array element must be i32 but got {t or 'no value'}")
+        n = self.expr(e['count'])
+        if n != 'i32':
+            self.fail(e, 'TYPE_MISMATCH', f"array length must be i32 but got {n or 'no value'}")
+        return ARRAY
+
+    def e_IndexExpr(self, e):
+        at = self.expr(e['array'])
+        if at != ARRAY:
+            self.fail(e, 'TYPE_MISMATCH', f"cannot index {at or 'no value'}")
+        it = self.expr(e['index'])
+        if it != 'i32':
+            self.fail(e, 'TYPE_MISMATCH', f"array index must be i32 but got {it or 'no value'}")
+        return 'i32'
+
+    def e_LenExpr(self, e):
+        at = self.expr(e['array'])
+        if at != ARRAY:
+            self.fail(e, 'TYPE_MISMATCH', f"len() needs {ARRAY} but got {at or 'no value'}")
+        return 'i32'
 
     def e_ParenExpr(self, e):
         return self.expr(e['expr'])
@@ -200,6 +236,8 @@ class Analyzer:
         target = e['target']
         while target['node'] == 'ParenExpr':  # `(x) = ...` assigns to x
             target = target['expr']
+        if target['node'] == 'IndexExpr':
+            return self.assign_element(e, target)
         if target['node'] != 'Identifier' or (
                 self.lookup(target['name']) is None and target['name'] in self.funcs):
             self.fail(target, 'INVALID_ASSIGN', 'left side of = is not a variable')
@@ -212,6 +250,24 @@ class Analyzer:
             self.fail(target, 'TYPE_MISMATCH',
                       f"'{target['name']}' is {tt} but assigned {vt or 'no value'}")
         return None  # an assignment has no value
+
+    def assign_element(self, e, target):
+        """a[i] = v: a must be a `let mut` array variable, v an i32."""
+        base = target['array']
+        while base['node'] == 'ParenExpr':
+            base = base['expr']
+        if base['node'] != 'Identifier' or (
+                self.lookup(base['name']) is None and base['name'] in self.funcs):
+            self.fail(target, 'INVALID_ASSIGN', 'left side of = is not a variable')
+        self.expr(e['target'])  # resolves a (UNDECLARED_VAR), checks a[i], logs the use
+        if not self.lookup(base['name']).mutable:
+            self.fail(target, 'IMMUTABLE_ASSIGN',
+                      f"cannot assign to an element of immutable variable '{base['name']}'")
+        vt = self.expr(e['value'])
+        if vt != 'i32':
+            self.fail(target, 'TYPE_MISMATCH',
+                      f"element of '{base['name']}' is i32 but assigned {vt or 'no value'}")
+        return None
 
     def e_BinaryExpr(self, e):
         op, left = e['op'], e['left']
