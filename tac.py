@@ -5,6 +5,7 @@ shadowed `let`s get distinct names); temporaries are `t1, t2, ...` and labels
 `L1, L2, ...`, both counted per function. User names always carry `_id`, so they
 never clash with temporaries.
 """
+import re
 
 # words tac_run.py reserves; a Mini-Rust function with one of these names gets a `_` prefix
 RESERVED = {"func", "endfunc", "goto", "if", "ifFalse", "param", "call",
@@ -53,6 +54,8 @@ class Gen:
 
     def function(self, f):
         self.ntemp = self.nlabel = 0
+        self.loops = []                                   # (continue label, break label) of the enclosing loops
+        self.fixed = {f"{p['name']}_{p['id']}" for p in f['params']}  # names that are never assigned
         self.vars = self.types.setdefault(fname(f['name']), {})
         for p in f['params']:
             self.vars[f"{p['name']}_{p['id']}"] = p['type']
@@ -73,6 +76,8 @@ class Gen:
         if k == 'VarDecl':
             v = self.expr(s['init'])
             self.vars[f"{s['name']}_{s['id']}"] = s['type'] or s['init']['type']
+            if not s['mutable']:
+                self.fixed.add(f"{s['name']}_{s['id']}")
             self.emit(f"{s['name']}_{s['id']} = {self.copied(s['init'], v)}")
         elif k == 'IfStmt':
             c = self.expr(s['cond'])
@@ -95,9 +100,20 @@ class Gen:
             self.label(l_top)
             c = self.expr(s['cond'])
             self.emit(f"ifFalse {c} goto {l_end}")
-            self.block(s['body'])
+            self.loop_body(s['body'], l_top, l_end)       # `continue` re-tests the condition
             self.emit(f"goto {l_top}")
             self.label(l_end)
+        elif k == 'ForStmt':
+            self.for_stmt(s)
+        elif k == 'LoopStmt':
+            l_top, l_end = self.new_label(), self.new_label()
+            self.label(l_top)
+            self.loop_body(s['body'], l_top, l_end)
+            self.emit(f"goto {l_top}")
+            self.label(l_end)
+        elif k in ('BreakStmt', 'ContinueStmt'):
+            l_continue, l_break = self.loops[-1]
+            self.emit(f"goto {l_break if k == 'BreakStmt' else l_continue}")
         elif k == 'ReturnStmt':
             if s['value'] is None:
                 self.emit('return')
@@ -109,6 +125,37 @@ class Gen:
             self.emit(f"print_{kind} {v}")
         elif k == 'ExprStmt':
             self.expr(s['expr'])
+
+    def loop_body(self, body, l_continue, l_break):
+        self.loops.append((l_continue, l_break))          # what `continue` / `break` jump to
+        self.block(body)
+        self.loops.pop()
+
+    def for_stmt(self, s):
+        """for i in a..b { body }:  i = a; end = b (once); the test is repeated before each round
+        and `continue` goes to the step i = i + 1."""
+        name = f"{s['name']}_{s['id']}"
+        a = self.expr(s['start'])
+        b = self.expr(s['end'])
+        self.vars[name] = 'i32'
+        self.fixed.add(name)                              # the loop variable is assigned by the loop only
+        self.emit(f"{name} = {a}")
+        if not (b.lstrip('-').isdigit() or re.fullmatch(r't\d+', b) or b in self.fixed):  # a variable the body may change
+            end = self.temp('i32')
+            self.emit(f"{end} = {b}")
+            b = end
+        l_top, l_step, l_end = self.new_label(), self.new_label(), self.new_label()
+        self.label(l_top)
+        c = self.temp('bool')
+        self.emit(f"{c} = {name} < {b}")
+        self.emit(f"ifFalse {c} goto {l_end}")
+        self.loop_body(s['body'], l_step, l_end)
+        self.label(l_step)
+        t = self.temp('i32')
+        self.emit(f"{t} = {name} + 1")
+        self.emit(f"{name} = {t}")
+        self.emit(f"goto {l_top}")
+        self.label(l_end)
 
     # ---- expressions: return the operand (constant, name or temp) holding the value ----
 

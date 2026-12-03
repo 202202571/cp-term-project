@@ -1,0 +1,18 @@
+// for / loop with arrays: `0..a.len()` and a[i] inside the loops
+fn main() {
+    let mut a = [5, 3, 8, 1];
+    let mut s = 0;
+    for i in 0..a.len() {
+        s = s + a[i];
+        a[i] = a[i] * 2;
+    }
+    print(s);                       // 17
+    for j in 0..a.len() { print(a[j]); }   // 10 6 16 2
+    let mut idx = 0;
+    loop {
+        if idx == a.len() { break; }
+        if a[idx] == 6 { idx = idx + 1; continue; }
+        print(idx);                 // 0 2 3
+        idx = idx + 1;
+    }
+}
