@@ -1,0 +1,62 @@
+// loop / break / continue in while, for and loop; a break leaves only its own loop
+fn first_square_over(limit: i32) -> i32 {
+    let mut k = 0;
+    loop {
+        k = k + 1;
+        if k * k > limit { break; }
+    }
+    return k;
+}
+
+fn find(limit: i32) -> i32 {
+    let mut i = 0;
+    loop {
+        if i * i * i > limit { return i; }      // a loop without break: only return leaves it
+        i = i + 1;
+    }
+}
+
+fn main() {
+    print(first_square_over(50));               // 8
+    print(find(30));                            // 4
+    for i in 0..10 {
+        if i == 2 { continue; }
+        if i == 5 { break; }
+        print(i);                               // 0 1 3 4
+    }
+    let mut w = 0;
+    while w < 10 {
+        w = w + 1;
+        if w - w / 2 * 2 == 0 { continue; }     // skip even w
+        if w > 7 { break; }
+        print(w);                               // 1 3 5 7
+    }
+    for a in 0..3 {
+        for b in 0..3 {
+            if b == 1 { continue; }
+            if b == 2 { break; }                // leaves the inner for only
+            print(a * 10 + b);                  // 0 10 20
+        }
+    }
+    let mut c = 0;
+    loop {
+        c = c + 1;
+        let mut d = 0;
+        loop {
+            d = d + 1;
+            if d == c { break; }
+        }
+        print(c * 100 + d);                     // 101 202 303
+        if c == 3 { break; }
+    }
+    for e in 0..3 {
+        break;
+        print(999);                             // never reached
+    }
+    let mut g = 0;
+    while true {
+        g = g + 1;
+        if g < 3 { continue; } else { break; }
+    }
+    print(g);                                   // 3
+}

@@ -1,0 +1,34 @@
+// for i in a..b: a range loop; the end is evaluated once and i cannot be assigned
+fn sum_to(n: i32) -> i32 {
+    let mut s = 0;
+    for i in 0..n { s = s + i; }
+    return s;
+}
+
+fn bound(n: i32) -> i32 {
+    print(n);                                   // runs once per for loop, not once per round
+    return n;
+}
+
+fn main() {
+    print(sum_to(5));                           // 10
+    print(sum_to(0));                           // 0
+    for i in 5..3 { print(i); }                 // empty: nothing
+    for i in 3..3 { print(i); }                 // empty
+    for i in -2..2 { print(i); }                // -2 -1 0 1
+    let mut m = 3;
+    for q in 0..m { m = m - 1; print(q * 10 + m); }   // m is read once: 3 rounds -> 2 11 20
+    print(m);                                   // 0
+    for k in 0..bound(2) { print(k + 100); }    // 2, 100, 101
+    let mut total = 0;
+    for a in 1..4 {
+        for b in a..4 { total = total + a * b; }    // nested
+    }
+    print(total);                               // 1+2+3 + 4+6 + 9 = 25
+    let i = 7;
+    for i in 0..2 { print(i); }                 // the loop variable hides the outer i: 0 1
+    print(i);                                   // 7
+    for z in 2147483646..2147483647 { print(z); }   // one round, no overflow of the range
+    let n = 3;
+    for r in 0..n { print(r); }                 // n is never assigned: used directly
+}
