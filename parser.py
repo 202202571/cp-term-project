@@ -3,7 +3,9 @@ from collections import namedtuple
 
 Token = namedtuple('Token', ['kind', 'value', 'line'])
 
-EXPR_START = {'ID', 'INT', 'STRING', 'TRUE', 'FALSE', 'LPAREN', 'MINUS', 'NOT'}
+EXPR_START = {'ID', 'INT', 'STRING', 'TRUE', 'FALSE', 'LPAREN', 'LBRACKET', 'MINUS', 'NOT'}
+STMT_START = {'LET', 'IF', 'WHILE', 'RETURN', 'PRINT'} | EXPR_START
+EQUALITY_OPS = {'EQ', 'NEQ', 'LT', 'LE', 'GT', 'GE'}
 # `str` is a type name, not a keyword: it is an ID token, so `str` can still name a variable
 TYPE_NAMES = {'str'}
 ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}
@@ -12,8 +14,6 @@ ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}
 def unescape(lexeme):
     """STRING token text (with quotes) -> the characters it stands for."""
     return re.sub(r'\\(.)', lambda m: ESCAPES[m.group(1)], lexeme[1:-1])
-STMT_START = {'LET', 'IF', 'WHILE', 'RETURN', 'PRINT'} | EXPR_START
-EQUALITY_OPS = {'EQ', 'NEQ', 'LT', 'LE', 'GT', 'GE'}
 
 
 class ParseError(Exception):
@@ -121,6 +121,12 @@ class Parser:
             tok = self.match(self.cur().kind)
         elif self.at('ID') and self.cur().value in TYPE_NAMES:
             tok = self.match('ID')
+        elif self.at('LBRACKET'):                # [i32]: the only array type
+            self.match('LBRACKET')
+            self.match('I32')
+            self.match('RBRACKET')
+            self.exit()
+            return '[i32]'
         else:
             self.error()
         self.exit()
@@ -344,8 +350,46 @@ class Parser:
             e = self.expr()
             self.match('RPAREN')
             node = {"node": "ParenExpr", "type": None, "expr": e}
+        elif k == 'LBRACKET':                    # [a, b, c]  or  [value; count]
+            tok = self.match('LBRACKET')
+            first = self.expr()                  # `[]` has no element type: a syntax error
+            if self.at('SEMI'):
+                self.match('SEMI')
+                count = self.expr()
+                node = {"node": "ArrayRepeat", "type": None, "value": first, "count": count}
+            else:
+                elements = [first]
+                while self.at('COMMA'):
+                    self.match('COMMA')
+                    elements.append(self.expr())
+                node = {"node": "ArrayLiteral", "type": None, "elements": elements}
+            self.match('RBRACKET')
         else:
             self.error()
+        node = self.mark(node, tok)
+        # postfix a[i] / a.len(): their rules are logged only when `[` or `.` follows,
+        # so programs without arrays keep exactly the same parse log
+        while self.cur().kind in ('LBRACKET', 'DOT'):
+            node = self.postfix(node)
+        self.exit()
+        return node
+
+    def postfix(self, base):
+        if self.at('LBRACKET'):
+            self.enter('indexExpr')
+            tok = self.match('LBRACKET')
+            index = self.expr()
+            self.match('RBRACKET')
+            node = {"node": "IndexExpr", "type": None, "array": base, "index": index}
+        else:
+            self.enter('lenExpr')
+            tok = self.match('DOT')
+            if self.cur().value != 'len':        # .len() is the only method
+                self.error()
+            self.match('ID')
+            self.match('LPAREN')
+            self.match('RPAREN')
+            node = {"node": "LenExpr", "type": None, "array": base}
         self.exit()
         return self.mark(node, tok)
 

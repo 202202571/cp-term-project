@@ -19,6 +19,9 @@ def fname(name):
 QUOTE = str.maketrans({'\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t'})
 
 
+ARRAY = '[i32]'
+
+
 def quote(text):
     return '"' + text.translate(QUOTE) + '"'
 
@@ -70,7 +73,7 @@ class Gen:
         if k == 'VarDecl':
             v = self.expr(s['init'])
             self.vars[f"{s['name']}_{s['id']}"] = s['type'] or s['init']['type']
-            self.emit(f"{s['name']}_{s['id']} = {v}")
+            self.emit(f"{s['name']}_{s['id']} = {self.copied(s['init'], v)}")
         elif k == 'IfStmt':
             c = self.expr(s['cond'])
             l_else = self.new_label()
@@ -177,9 +180,63 @@ class Gen:
         target = e['target']
         while target['node'] == 'ParenExpr':
             target = target['expr']
-        v = self.expr(e['value'])
-        self.emit(f"{target['name']}_{target['decl']} = {v}")
+        v = self.expr(e['value'])                  # as in Rust, the assigned value comes first
+        if target['node'] == 'IndexExpr':          # a[i] = v
+            a = self.expr(target['array'])
+            i = self.expr(target['index'])
+            self.emit(f"{a}[{i}] = {v}")
+            return None
+        self.emit(f"{target['name']}_{target['decl']} = {self.copied(e['value'], v)}")
         return None
+
+    def copied(self, node, v):
+        """An array stored into a variable is that variable's own copy, as arrays are values in
+        Rust: `let b = a; a[0] = 9;` leaves b as it was. A new array needs no copy."""
+        while node['node'] == 'ParenExpr':
+            node = node['expr']
+        if node['type'] != ARRAY or node['node'] in ('ArrayLiteral', 'ArrayRepeat'):
+            return v
+        return f"copy {v}"
+
+    # ---- arrays: t = newarray n / t = a[i] / a[i] = v / t = len a / x = copy a ----
+
+    def e_ArrayLiteral(self, e):
+        t = self.temp(ARRAY)
+        self.emit(f"{t} = newarray {len(e['elements'])}")
+        for k, x in enumerate(e['elements']):
+            self.emit(f"{t}[{k}] = {self.expr(x)}")
+        return t
+
+    def e_ArrayRepeat(self, e):
+        v = self.expr(e['value'])                  # evaluated once, like Rust's [v; n]
+        n = self.expr(e['count'])
+        t = self.temp(ARRAY)
+        self.emit(f"{t} = newarray {n}")
+        if v != '0':                               # a new JVM array is already all zeros
+            i, c = self.temp('i32'), self.temp('bool')
+            l_top, l_end = self.new_label(), self.new_label()
+            self.emit(f"{i} = 0")
+            self.label(l_top)
+            self.emit(f"{c} = {i} < {n}")
+            self.emit(f"ifFalse {c} goto {l_end}")
+            self.emit(f"{t}[{i}] = {v}")
+            self.emit(f"{i} = {i} + 1")
+            self.emit(f"goto {l_top}")
+            self.label(l_end)
+        return t
+
+    def e_IndexExpr(self, e):
+        a = self.expr(e['array'])
+        i = self.expr(e['index'])
+        t = self.temp('i32')
+        self.emit(f"{t} = {a}[{i}]")
+        return t
+
+    def e_LenExpr(self, e):
+        a = self.expr(e['array'])
+        t = self.temp('i32')
+        self.emit(f"{t} = len {a}")
+        return t
 
 
 def generate(ast):

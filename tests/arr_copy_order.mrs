@@ -1,0 +1,16 @@
+fn show(x: i32) -> i32 {
+    print(x);
+    return x;
+}
+
+fn main() {
+    let mut a = [1, 2, 3];
+    let b = a;
+    a[0] = 9;
+    a[show(1)] = show(5);
+    let r = [7; 2];
+    let mut c = [0; 3];
+    c = a;
+    print(b[0] + r[1] + c.len());
+    print(a[0] + a[1]);
+}

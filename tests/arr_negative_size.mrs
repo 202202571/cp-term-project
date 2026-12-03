@@ -1,0 +1,6 @@
+fn main() {
+    print(5);
+    let n = 0 - 1;
+    let a = [0; n];
+    print(a.len());
+}
