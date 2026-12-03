@@ -29,12 +29,28 @@ def signature(f):
     return s + (f" -> {f['returnType']}" if f['returnType'] else '')
 
 
+def breaks_out(s):
+    """True if a `break` in this statement leaves the loop that holds it (breaks inside a
+    nested loop leave that loop only)."""
+    k = s['node']
+    if k == 'BreakStmt':
+        return True
+    if k == 'Block':
+        return any(breaks_out(x) for x in s['stmts'])
+    if k == 'IfStmt':
+        return breaks_out(s['then']) or (s['else'] is not None and breaks_out(s['else']))
+    return False
+
+
 def always_returns(s):
     """A Block returns if one of its statements does; an `if` only with an `else`
-    where both branches return; a `while` never counts."""
+    where both branches return; a `while` / `for` never counts; a `loop` without a
+    `break` never ends, so the code after it is not reached."""
     k = s['node']
     if k == 'ReturnStmt':
         return True
+    if k == 'LoopStmt':
+        return not breaks_out(s['body'])
     if k == 'Block':
         return any(always_returns(x) for x in s['stmts'])
     if k == 'IfStmt':
@@ -82,6 +98,7 @@ class Analyzer:
         self.depth = 1
         self.next_id = 0
         self.ret = f['returnType']
+        self.loops = 0                       # how many loops enclose the statement being checked
         self.scopes = [{}]
         for p in f['params']:
             if p['name'] in self.scopes[0]:
@@ -136,7 +153,23 @@ class Analyzer:
                     self.block(s['else'])
         elif k == 'WhileStmt':
             self.condition(s, 'while')
-            self.block(s['body'])
+            self.in_loop(s['body'])
+        elif k == 'ForStmt':
+            for part in ('start', 'end'):    # both ends are evaluated before the loop variable exists
+                t = self.expr(s[part])
+                if t != 'i32':
+                    self.fail(s, 'TYPE_MISMATCH', f"for range must be i32 but got {t or 'no value'}")
+            self.scopes.append({})           # the loop variable: immutable i32, visible in the body only
+            self.depth += 1
+            self.declare(s, 'i32', 'for')
+            self.in_loop(s['body'], nested=False)
+            self.depth -= 1
+            self.scopes.pop()
+        elif k == 'LoopStmt':
+            self.in_loop(s['body'])
+        elif k in ('BreakStmt', 'ContinueStmt'):
+            if not self.loops:
+                self.fail(s, 'OUTSIDE_LOOP', f"'{'break' if k == 'BreakStmt' else 'continue'}' is not inside a loop")
         elif k == 'ReturnStmt':
             t = self.expr(s['value']) if s['value'] is not None else None
             if t != self.ret:
@@ -151,6 +184,11 @@ class Analyzer:
                 self.fail(s, 'TYPE_MISMATCH', f"print cannot print {t}")
         elif k == 'ExprStmt':
             self.expr(s['expr'])
+
+    def in_loop(self, body, nested=True):
+        self.loops += 1
+        self.block(body, nested)
+        self.loops -= 1
 
     def condition(self, s, kw):
         t = self.expr(s['cond'])

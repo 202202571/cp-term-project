@@ -4,7 +4,7 @@ from collections import namedtuple
 Token = namedtuple('Token', ['kind', 'value', 'line'])
 
 EXPR_START = {'ID', 'INT', 'STRING', 'TRUE', 'FALSE', 'LPAREN', 'LBRACKET', 'MINUS', 'NOT'}
-STMT_START = {'LET', 'IF', 'WHILE', 'RETURN', 'PRINT'} | EXPR_START
+STMT_START = {'LET', 'IF', 'WHILE', 'FOR', 'LOOP', 'BREAK', 'CONTINUE', 'RETURN', 'PRINT'} | EXPR_START
 EQUALITY_OPS = {'EQ', 'NEQ', 'LT', 'LE', 'GT', 'GE'}
 # `str` is a type name, not a keyword: it is an ID token, so `str` can still name a variable
 TYPE_NAMES = {'str'}
@@ -153,6 +153,12 @@ class Parser:
             node = self.ifStmt()
         elif k == 'WHILE':
             node = self.whileStmt()
+        elif k == 'FOR':
+            node = self.forStmt()
+        elif k == 'LOOP':
+            node = self.loopStmt()
+        elif k in ('BREAK', 'CONTINUE'):
+            node = self.jumpStmt()
         elif k == 'RETURN':
             node = self.returnStmt()
         elif k == 'PRINT':
@@ -207,6 +213,34 @@ class Parser:
         body = self.block()
         self.exit()
         return self.mark({"node": "WhileStmt", "cond": cond, "body": body}, while_tok)
+
+    def forStmt(self):                           # for i in a..b { ... }
+        self.enter('forStmt')
+        for_tok = self.match('FOR')
+        name_tok = self.match('ID')
+        self.match('IN')
+        start = self.expr()
+        self.match('DOTDOT')
+        end = self.expr()
+        body = self.block()
+        self.exit()
+        return self.mark({"node": "ForStmt", "name": name_tok.value, "id": None,
+                          "start": start, "end": end, "body": body}, for_tok)
+
+    def loopStmt(self):                          # loop { ... }
+        self.enter('loopStmt')
+        loop_tok = self.match('LOOP')
+        body = self.block()
+        self.exit()
+        return self.mark({"node": "LoopStmt", "body": body}, loop_tok)
+
+    def jumpStmt(self):                          # break; / continue;
+        kind = self.cur().kind
+        self.enter('breakStmt' if kind == 'BREAK' else 'continueStmt')
+        tok = self.match(kind)
+        self.match('SEMI')
+        self.exit()
+        return self.mark({"node": 'BreakStmt' if kind == 'BREAK' else 'ContinueStmt'}, tok)
 
     def returnStmt(self):
         self.enter('returnStmt')
