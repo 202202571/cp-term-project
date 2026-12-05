@@ -1,6 +1,7 @@
 """Control-flow graph viewer for the Mini-Rust compiler (a presentation aid, not part of run.sh).
 
 usage: python tools/cfg.py <source.mrs> <out.html>
+       python tools/cfg.py <folder of .mrs> <out folder>   (index.html + one page per program)
 
 For every function the page shows two control-flow graphs side by side:
   - before: the 3AC exactly as tac.py writes it to <name>.tac
@@ -37,16 +38,20 @@ MERMAID = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs'
 
 # ---- compiler front end ----
 
+class CompileError(Exception):
+    """The program does not compile (it has no 3AC to draw)."""
+
+
 def compile_to_tac(source):
     raw = tokenize(source)
     if raw[-1][0] == 'ERROR_CHAR':
-        sys.exit(f"lexical error at token {len(raw)}: ERROR_CHAR('{raw[-1][1]}')")
+        raise CompileError(f"lexical error at token {len(raw)}: ERROR_CHAR('{raw[-1][1]}')")
     lines, ast, where = parse([Token(k, v, i) for i, (k, v) in enumerate(raw, start=1)])
     if ast is None:
-        sys.exit(f'syntax error: {lines[-1]}')
+        raise CompileError(f'syntax error: {lines[-1]}')
     ok, log = analyze(ast, where)
     if not ok:
-        sys.exit(f'semantic error: {log[-1]}')
+        raise CompileError(f'semantic error: {log[-1]}')
     tac, types = generate_with_types(ast)
     return ast, tac, types
 
@@ -209,10 +214,8 @@ def graph(lines):
     return {'mermaid': mermaid(blocks, links), 'stats': stats(lines, blocks, links)}
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit('usage: python tools/cfg.py <source.mrs> <out.html>')
-    src_path, out_path = sys.argv[1], sys.argv[2]
+def one_file(src_path, out_path):
+    """Writes the page for one program; returns its sections. Raises CompileError."""
     with open(src_path, encoding='utf-8-sig') as f:
         source = f.read()
     ast, tac, types = compile_to_tac(source)
@@ -222,11 +225,88 @@ def main():
         sections.append((name, graph(body), graph(optimized(body)), jvm.get(name, 0)))
     with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(page(src_path, source, sections))
+    return sections
+
+
+def totals(sections):
+    """Program totals over its functions: blocks / 3AC lines before and after, JVM instructions."""
+    t = {'functions': len(sections), 'jvm': sum(s[3] for s in sections)}
+    for side, k in (('before', 1), ('after', 2)):
+        for key in ('blocks', 'lines'):
+            t[f'{side}_{key}'] = sum(s[k]['stats'][key] for s in sections)
+    return t
+
+
+def change(before, after):
+    return f'{after - before:+d} ({(after - before) * 100 / before:+.0f}%)' if before else '—'
+
+
+def index_page(src_dir, rows):
+    """Summary of a folder: one row per program, a link to its page, and a total row."""
+    head = ('<tr><th>프로그램</th><th>함수</th><th>블록 전</th><th>블록 후</th><th>변화</th>'
+            '<th>3AC 줄 전</th><th>3AC 줄 후</th><th>변화</th><th>JVM 명령</th></tr>')
+    body, sums = [], {}
+    for name, t, err in rows:
+        if err:
+            body.append(f'<tr><td>{html.escape(name)}</td><td colspan="8" style="text-align:left">'
+                        f'컴파일 오류 프로그램: {html.escape(err)}</td></tr>')
+            continue
+        for k, v in t.items():
+            sums[k] = sums.get(k, 0) + v
+        body.append(f'<tr><td><a href="{html.escape(name)}.html">{html.escape(name)}</a></td>'
+                    f'<td>{t["functions"]}</td><td>{t["before_blocks"]}</td><td>{t["after_blocks"]}</td>'
+                    f'<td>{change(t["before_blocks"], t["after_blocks"])}</td>'
+                    f'<td>{t["before_lines"]}</td><td>{t["after_lines"]}</td>'
+                    f'<td>{change(t["before_lines"], t["after_lines"])}</td><td>{t["jvm"]}</td></tr>')
+    if sums:
+        body.append(f'<tr><th>합계</th><th>{sums["functions"]}</th><th>{sums["before_blocks"]}</th>'
+                    f'<th>{sums["after_blocks"]}</th><th>{change(sums["before_blocks"], sums["after_blocks"])}</th>'
+                    f'<th>{sums["before_lines"]}</th><th>{sums["after_lines"]}</th>'
+                    f'<th>{change(sums["before_lines"], sums["after_lines"])}</th><th>{sums["jvm"]}</th></tr>')
+    return ('<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n'
+            f'<title>CFG 요약 - {html.escape(os.path.basename(os.path.abspath(src_dir)))}</title>\n'
+            f'<style>{CSS}</style>\n</head>\n<body>\n'
+            f'<h1>CFG 요약: {html.escape(os.path.basename(os.path.abspath(src_dir)))}</h1>\n'
+            '<p class="note">프로그램마다 모든 함수의 기본 블록·3AC 줄(라벨 제외)을 더한 값입니다. "전"은 .tac의'
+            ' 3AC, "후"는 jgen.py가 실제로 번역하는 3AC입니다. 이름을 누르면 함수별 그래프가 열립니다.</p>\n'
+            f'<table>{head}{"".join(body)}</table>\n</body>\n</html>\n')
+
+
+def folder(src_dir, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    rows = []
+    for fn in sorted(f for f in os.listdir(src_dir) if f.endswith('.mrs')):
+        name = fn[:-4]
+        try:
+            rows.append((name, totals(one_file(os.path.join(src_dir, fn),
+                                               os.path.join(out_dir, name + '.html'))), None))
+        except CompileError as e:
+            rows.append((name, None, str(e)))
+    with open(os.path.join(out_dir, 'index.html'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(index_page(src_dir, rows))
+    for name, t, err in rows:
+        print(f'{name}: ' + (err if err else f"blocks {t['before_blocks']} -> {t['after_blocks']}, "
+                             f"3AC lines {t['before_lines']} -> {t['after_lines']}"))
+    print(f"wrote {os.path.join(out_dir, 'index.html')} and {sum(not r[2] for r in rows)} pages")
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit('usage: python tools/cfg.py <source.mrs> <out.html>\n'
+                 '       python tools/cfg.py <folder of .mrs> <out folder>   (index.html + one page each)')
+    src, out = sys.argv[1], sys.argv[2]
+    if os.path.isdir(src):
+        folder(src, out)
+        return
+    try:
+        sections = one_file(src, out)
+    except CompileError as e:
+        sys.exit(str(e))
     for name, before, after, n in sections:
         b, a = before['stats'], after['stats']
         print(f"fn {name}: blocks {b['blocks']} -> {a['blocks']}, 3AC lines {b['lines']} -> "
               f"{a['lines']}, JVM instructions {n}")
-    print(f'wrote {out_path}')
+    print(f'wrote {out}')
 
 
 def run_with_big_stack(fn):
