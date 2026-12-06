@@ -34,6 +34,7 @@ from tac import generate_with_types  # noqa: E402
 
 JUMPS = ('goto', 'if', 'ifFalse')
 MERMAID = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs'
+ELK = 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0/dist/mermaid-layout-elk.esm.min.mjs'
 
 
 # ---- compiler front end ----
@@ -146,15 +147,25 @@ def mermaid_text(text):
 
 
 def mermaid(blocks, links):
-    out = ['flowchart TD', '  S(["시작"])', '  X(["끝"])']
+    out = ['flowchart TD', '  S(["시작"])']
     for k, block in enumerate(blocks):
         out.append(f'  B{k}["{"<br/>".join(mermaid_text(line) for line in block)}"]')
+    out.append('  X(["끝"])')                                # declared last, so it is laid out at the bottom
     out.append('  S --> B0' if blocks else '  S --> X')
-    for src, dst, kind in links:
+    loops = []                                               # link numbers of the back edges
+    for n, (src, dst, kind) in enumerate(links, 1):          # link 0 is S --> B0
         target = 'X' if dst == 'exit' else f'B{dst}'
         back = dst != 'exit' and dst <= src                  # back edge: a loop
         label = {'true': '|참|', 'false': '|거짓|'}.get(kind, '')
         out.append(f"  B{src} {'==>' if back else '-->'}{label} {target}")
+        if back:
+            loops.append(str(n))
+    out += ['  classDef start fill:#dcfce7,stroke:#86efac,color:#166534',
+            '  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569',
+            '  class S start', '  class X stop',
+            '  linkStyle default stroke:#64748b,stroke-width:1.4px']
+    if loops:
+        out.append(f'  linkStyle {",".join(loops)} stroke:#d97706,stroke-width:2.6px')
     return '\n'.join(out)
 
 
@@ -178,7 +189,14 @@ th:first-child, td:first-child { text-align: left; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
 .col h3 { font-size: 15px; margin: 0 0 8px; }
 pre.mermaid { background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px;
-              font-size: 12px; overflow-x: auto; }
+              font-size: 12px; overflow-x: auto; display: flex; justify-content: center; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 20px; }
+.card { border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 14px; background: #f8fafc; }
+.card span { display: block; color: #57606a; font-size: 12px; }
+.card b { display: block; font-size: 22px; margin: 2px 0; }
+.card i { font-style: normal; color: #166534; font-size: 13px; }
+.mermaid .nodeLabel, .mermaid .nodeLabel p { text-align: left !important; }
+.mermaid .edgeLabel { background: #fff; }
 '''
 
 
@@ -193,17 +211,22 @@ def page(path, source, sections):
              f'<details><summary>소스 코드</summary><pre class="src">{html.escape(source)}</pre></details>']
     for fn, before, after, jvm in sections:
         parts.append(f'<h2>fn {html.escape(fn)}</h2>')
-        parts.append('<table><tr><th></th><th>최적화 전</th><th>최적화 후</th></tr>')
+        parts.append('<div class="cards">')
         for key, title in (('blocks', '기본 블록'), ('lines', '3AC 줄 (라벨 제외)'), ('edges', '간선')):
-            parts.append(f'<tr><td>{title}</td><td>{before["stats"][key]}</td><td>{after["stats"][key]}</td></tr>')
-        parts.append(f'<tr><td>JVM 명령 (jgen 출력)</td><td>—</td><td>{jvm}</td></tr></table>')
+            a, b = before['stats'][key], after['stats'][key]
+            change = f'{100 * (b - a) / a:+.0f}%' if a and a != b else '변화 없음'
+            parts.append(f'<div class="card"><span>{title}</span><b>{a} → {b}</b><i>{change}</i></div>')
+        parts.append(f'<div class="card"><span>JVM 명령 (jgen 출력)</span><b>{jvm}</b><i>최적화 후</i></div></div>')
         parts.append('<div class="cols">')
         for title, g in (('최적화 전 (.tac)', before), ('최적화 후 (jgen이 번역하는 3AC)', after)):
             parts.append(f'<div class="col"><h3>{title}</h3>'
                          f'<pre class="mermaid">{html.escape(g["mermaid"])}</pre></div>')
         parts.append('</div>')
     parts.append(f'<script type="module">\nimport mermaid from "{MERMAID}";\n'
-                 'mermaid.initialize({ startOnLoad: true, flowchart: { htmlLabels: true } });\n'
+                 f'import elk from "{ELK}";\n'
+                 'mermaid.registerLayoutLoaders(elk);\n'      # ELK routes the edges around the blocks
+                 'mermaid.initialize({ startOnLoad: true, layout: "elk", flowchart: { htmlLabels: true },\n'
+                 '  elk: { cycleBreakingStrategy: "MODEL_ORDER", considerModelOrder: "NODES_AND_EDGES" } });\n'
                  '</script>\n</body>\n</html>\n')
     return '\n'.join(parts)
 
