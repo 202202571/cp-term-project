@@ -1,0 +1,40 @@
+// Calls with constant arguments are computed at compile time when they are safe to run there.
+fn square(x: i32) -> i32 { return x * x; }
+fn add(a: i32, b: i32) -> i32 { return a + b; }
+fn is_even(n: i32) -> bool { if n == 0 { return true; } return is_odd(n - 1); }
+fn is_odd(n: i32) -> bool { if n == 0 { return false; } return is_even(n - 1); }
+fn fib(n: i32) -> i32 { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); }
+fn gcd(a: i32, b: i32) -> i32 {
+    let mut x = a;
+    let mut y = b;
+    while y != 0 { let r = x - x / y * y; x = y; y = r; }
+    return x;
+}
+fn spin(n: i32) -> i32 {                  // too long to run at compile time: stays a call
+    let mut i = 0;
+    let mut s = 0;
+    while i < n { s = s + i; i = i + 1; }
+    return s;
+}
+fn down(n: i32) -> i32 {                  // too deep to run at compile time: stays a call
+    if n == 0 { return 0; }
+    return 1 + down(n - 1);
+}
+fn wrap(a: i32) -> i32 { return a * 65536 * 65536 + 7; }   // i32 overflow
+fn noisy(n: i32) -> i32 { print(n); return n * 2; }        // prints: never computed early
+fn main() {
+    print(square(7));
+    print(add(square(3), square(4)));
+    print(is_even(10));
+    print(is_odd(10));
+    print(fib(20));
+    print(gcd(48, 18));
+    print(spin(300000));
+    print(down(1500));
+    print(wrap(3));
+    print(noisy(4) + noisy(5));
+    let k = add(2, 3);
+    if k > 4 { print(k); } else { print(0); }
+    let mut t = 0;
+    while t < 3 { print(square(t) + add(t, 1)); t = t + 1; }
+}
