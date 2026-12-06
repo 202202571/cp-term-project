@@ -22,7 +22,11 @@ Size optimizations (the .tac itself is unchanged):
   - `t = v +- c` followed by `v = t` becomes `iinc`;
   - an if / ifFalse on a constant becomes a goto or is dropped, so the branch never taken is
     not translated; a goto to the next line and labels no jump targets are dropped too;
-  - 3AC lines that cannot be reached from the function entry are not translated.
+  - 3AC lines that cannot be reached from the function entry are not translated;
+  - a call whose arguments are all constants, to a function that only does int / bool
+    arithmetic (no print, string or array, and calls only such functions), is run at compile
+    time and replaced by its result; whatever might go wrong at run time (division by zero, a
+    run too long or too deep) is left as the call. A function nothing calls any more is dropped.
 Variables are loaded by the 3AC line that reads them, and the 3AC order is kept.
 Between 3AC instructions the stack holds only pending `param`s and such temporaries (at a
 3AC label or jump: nothing), so the max stack depth is tracked per emitted instruction.
@@ -58,6 +62,16 @@ PLACEHOLDER_RE = re.compile(r'\$(\d+)')
 ONE_OPERAND = ('if', 'ifFalse', 'param', 'return', 'print_i32', 'print_bool', 'print_str')
 SET_RE = re.compile(r'(\s*)(\S+)\[(\S+)\] = (\S+)$')      # a[i] = v
 GET_RE = re.compile(r'(\s*)(\S+) = (\S+)\[(\S+)\]$')      # t = a[i]
+
+
+def calls(body):
+    """The functions a 3AC body calls: `call f, n` and `t = call f, n`."""
+    out = set()
+    for line in body:
+        w = line.split()
+        if 'call' in w[:3]:
+            out.add(w[w.index('call') + 1][:-1])
+    return out
 
 
 def split_elements(line):
@@ -262,10 +276,114 @@ class Method:
         self.depth = self.max_depth = 0
 
 
+STEPS = 100000          # 3AC lines one compile-time call may run
+TOTAL_STEPS = 400000    # ... and all of them together in one compilation
+DEPTH = 1000            # nested calls (the JVM stack is deeper, but a deeper run is not tried)
+IMPURE = ('newarray', 'len', 'copy')
+
+
+class Abort(Exception):
+    """A compile-time call that cannot be decided here: it stays a call."""
+
+
 class JGen:
-    def __init__(self, ast, types):
+    def __init__(self, ast, types, raw=None):
         self.funcs = {fname(f['name']): f for f in ast['functions']}
         self.all_types = types                   # 3AC function name -> {3AC name: type}
+        self.raw = raw or {}                     # 3AC function name -> (parameter names, body lines)
+        self.pure = self.pure_functions()
+        self.steps = self.total = 0
+        self.memo = {}
+
+    # ---- compile-time evaluation of calls with constant arguments ----
+
+    def pure_functions(self):
+        """Functions whose result depends on the arguments only, and that are in i32 / bool."""
+        def simple(name):
+            f, t = self.funcs[name], self.all_types.get(name, {})
+            body = self.raw[name][1]
+            return (f['name'] != 'main' and f['returnType'] in ('i32', 'bool')
+                    and all(v in ('i32', 'bool') for v in t.values())
+                    and not any(l.split()[0].startswith('print_') or '"' in l or '[' in l
+                                or any(w in IMPURE for w in l.split()) for l in body))
+        pure = {n for n in self.raw if n in self.funcs and simple(n)}
+        while True:
+            calling = {n for n in pure if any(callee not in pure for callee in calls(self.raw[n][1]))}
+            if not calling:
+                return pure
+            pure -= calling
+
+    def call_value(self, name, args, depth=0):
+        key = (name, tuple(args))
+        if key not in self.memo:
+            if depth > DEPTH:
+                raise Abort
+            try:
+                self.memo[key] = self.run(name, args, depth)
+            except (Abort, KeyError, IndexError, ValueError):
+                self.memo[key] = None
+        if self.memo[key] is None:
+            raise Abort
+        return self.memo[key]
+
+    def run(self, name, args, depth):
+        params, body = self.raw[name]
+        env, pending = dict(zip(params, args)), []
+        labels = {l.strip()[:-1]: i for i, l in enumerate(body) if l.strip().endswith(':')}
+
+        def val(v):
+            return int(v) if CONST_RE.match(v) else env[v]
+        pc = 0
+        while pc < len(body):
+            self.steps += 1
+            self.total += 1
+            if self.steps > STEPS or self.total > TOTAL_STEPS:
+                raise Abort
+            w = body[pc].split()
+            pc += 1
+            if w[0].endswith(':'):
+                continue
+            if w[0] == 'param':
+                pending.append(val(w[1]))
+            elif w[0] == 'goto':
+                pc = labels[w[1]]
+            elif w[0] in ('if', 'ifFalse'):
+                if bool(val(w[1])) == (w[0] == 'if'):
+                    pc = labels[w[3]]
+            elif w[0] == 'return':
+                return val(w[1])
+            elif w[2] == 'call':
+                n = int(w[4])
+                a, pending = pending[len(pending) - n:], pending[:len(pending) - n]
+                env[w[0]] = self.call_value(w[3][:-1], a, depth + 1)
+            else:
+                rhs = [x if x in ARITH or x in CMP or x in '-!' else str(val(x)) for x in w[2:]]
+                v = constant(rhs)
+                if v is None:                                # a division by zero, ...
+                    raise Abort
+                env[w[0]] = int(v)
+        raise Abort
+
+    def fold_calls(self, body):
+        """`param c1 ... param cn; t = call f, n` with constants -> `t = result` where possible."""
+        out = []
+        for line in body:
+            w = line.split()
+            if len(w) == 5 and w[2] == 'call' and w[3][:-1] in self.pure:
+                n = int(w[4])
+                prm = [p.split() for p in out[len(out) - n:]] if n else []
+                if len(prm) == n and all(p[0] == 'param' and CONST_RE.match(p[1]) for p in prm):
+                    self.steps = 0
+                    try:
+                        v = self.call_value(w[3][:-1], [int(p[1]) for p in prm])
+                    except Abort:
+                        v = None
+                    if v is not None:
+                        del out[len(out) - n:]
+                        out.append(f'{w[0]} = {v}')
+                        continue
+            out.append(line)
+        return out
 
     def type_of(self, v):
         if PLACEHOLDER_RE.fullmatch(v):
@@ -470,7 +588,14 @@ class JGen:
             self.strings.append(match.group())
             return f'${len(self.strings) - 1}'
         body = [split_elements(STRING_RE.sub(hide, line)) for line in body]
-        body = tidy(reachable(decide_branches(fold(body))))
+        body = fold(body)
+        while True:                              # a call's result may make the next call constant
+            folded = self.fold_calls(body)
+            if folded == body:
+                break
+            body = fold(folded)
+        body = tidy(reachable(decide_branches(body)))
+        self.callees = calls(body)
         self.m = Method(f, header, body)
         self.lines(body)
         last = self.m.code[-1].split()[0] if self.m.code else ''
@@ -506,15 +631,33 @@ class JGen:
 def generate(ast, tac_text, types=None):
     """AST (from semantic.py) + 3AC text and type table (from tac.py) -> Main.j text.
     Without a type table every 3AC name is taken as an int."""
-    g = JGen(ast, types or {})
-    out = ['.version 49 0', '.class public Main', '.super java/lang/Object', '']
-    header, body = None, []
+    funcs, header, body = [], None, []
     for line in tac_text.split('\n'):
         if line.startswith('func '):
             header, body = line, []
         elif line == 'endfunc':
-            out += g.method(header, body)
+            funcs.append((header, body))
         elif line.strip():
             body.append(line)
+    raw = {}
+    for header, body in funcs:
+        m = FUNC_RE.match(header)
+        raw[m.group(1)] = ([p for p in m.group(2).split(', ') if p], body)
+    g = JGen(ast, types or {}, raw)
+    methods, callees = {}, {}
+    for header, body in funcs:
+        name = FUNC_RE.match(header).group(1)
+        methods[name] = g.method(header, body)
+        callees[name] = g.callees
+    live, todo = set(), ['main']             # a function nothing reachable from main calls is dropped
+    while todo:
+        n = todo.pop()
+        if n in methods and n not in live:
+            live.add(n)
+            todo += callees[n]
+    out = ['.version 49 0', '.class public Main', '.super java/lang/Object', '']
+    for name in methods:
+        if name in live:
+            out += methods[name]
     out.append('.end class')
     return '\n'.join(out) + '\n'
