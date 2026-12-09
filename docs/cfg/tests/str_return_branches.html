@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>CFG - str_return_branches.mrs</title>
+<style>
+body { font-family: "Segoe UI", "Malgun Gothic", sans-serif; margin: 24px auto; max-width: 1280px;
+       color: #1f2328; padding: 0 16px; }
+h1 { font-size: 24px; margin-bottom: 4px; }
+h2 { font-size: 20px; margin-top: 40px; border-bottom: 1px solid #d0d7de; padding-bottom: 6px; }
+p.note { color: #57606a; margin-top: 4px; }
+pre.src { background: #f6f8fa; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+table { border-collapse: collapse; margin: 8px 0 16px; }
+th, td { border: 1px solid #d0d7de; padding: 4px 12px; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.col h3 { font-size: 15px; margin: 0 0 8px; }
+pre.mermaid { background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px;
+              font-size: 12px; overflow-x: auto; display: flex; justify-content: center; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 20px; }
+.card { border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 14px; background: #f8fafc; }
+.card span { display: block; color: #57606a; font-size: 12px; }
+.card b { display: block; font-size: 22px; margin: 2px 0; }
+.card i { font-style: normal; color: #166534; font-size: 13px; }
+.mermaid .nodeLabel, .mermaid .nodeLabel p { text-align: left !important; }
+.mermaid .edgeLabel { background: #fff; }
+</style>
+</head>
+<body>
+<h1>제어 흐름 그래프 (CFG): str_return_branches.mrs</h1>
+<p class="note">왼쪽은 .tac에 쓰는 3AC, 오른쪽은 jgen.py가 실제로 바이트코드로 번역하는 3AC (상수 폴딩·전파 → 상수 분기 제거 → 도달 불가 코드 제거 → 불필요한 goto·라벨 정리 후). 굵은 화살표는 앞쪽 블록으로 되돌아가는 간선(반복), 참/거짓은 조건값입니다.</p>
+<details><summary>소스 코드</summary><pre class="src">fn pick(b: bool) -&gt; str {
+    if b {
+        return &quot;yes&quot;;
+    } else {
+        return &quot;no&quot;;
+    }
+}
+
+fn main() {
+    print(pick(true));
+    print(pick(false));
+}
+</pre></details>
+<h2>fn pick</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>5 → 3</b><i>-40%</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>4 → 3</b><i>-25%</i></div>
+<div class="card"><span>간선</span><b>6 → 4</b><i>-33%</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>6</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;ifFalse b_0 goto L1&quot;]
+  B1[&quot;return #quot;yes#quot;&quot;]
+  B2[&quot;goto L2&quot;]
+  B3[&quot;L1:&lt;br/&gt;return #quot;no#quot;&quot;]
+  B4[&quot;L2:&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt;|거짓| B3
+  B0 --&gt;|참| B1
+  B1 --&gt; X
+  B2 --&gt; B4
+  B3 --&gt; X
+  B4 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;ifFalse b_0 goto L1&quot;]
+  B1[&quot;return #quot;yes#quot;&quot;]
+  B2[&quot;L1:&lt;br/&gt;return #quot;no#quot;&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt;|거짓| B2
+  B0 --&gt;|참| B1
+  B1 --&gt; X
+  B2 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px</pre></div>
+</div>
+<h2>fn main</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>1 → 1</b><i>변화 없음</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>7 → 7</b><i>변화 없음</i></div>
+<div class="card"><span>간선</span><b>1 → 1</b><i>변화 없음</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>11</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;param 1&lt;br/&gt;t1 = call pick, 1&lt;br/&gt;print_str t1&lt;br/&gt;param 0&lt;br/&gt;t2 = call pick, 1&lt;br/&gt;print_str t2&lt;br/&gt;return&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;param 1&lt;br/&gt;t1 = call pick, 1&lt;br/&gt;print_str t1&lt;br/&gt;param 0&lt;br/&gt;t2 = call pick, 1&lt;br/&gt;print_str t2&lt;br/&gt;return&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px</pre></div>
+</div>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+import elk from "https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0/dist/mermaid-layout-elk.esm.min.mjs";
+mermaid.registerLayoutLoaders(elk);
+mermaid.initialize({ startOnLoad: true, layout: "elk", flowchart: { htmlLabels: true },
+  elk: { cycleBreakingStrategy: "MODEL_ORDER", considerModelOrder: "NODES_AND_EDGES" } });
+</script>
+</body>
+</html>

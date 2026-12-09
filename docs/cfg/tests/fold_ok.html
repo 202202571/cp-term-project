@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>CFG - fold_ok.mrs</title>
+<style>
+body { font-family: "Segoe UI", "Malgun Gothic", sans-serif; margin: 24px auto; max-width: 1280px;
+       color: #1f2328; padding: 0 16px; }
+h1 { font-size: 24px; margin-bottom: 4px; }
+h2 { font-size: 20px; margin-top: 40px; border-bottom: 1px solid #d0d7de; padding-bottom: 6px; }
+p.note { color: #57606a; margin-top: 4px; }
+pre.src { background: #f6f8fa; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+table { border-collapse: collapse; margin: 8px 0 16px; }
+th, td { border: 1px solid #d0d7de; padding: 4px 12px; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.col h3 { font-size: 15px; margin: 0 0 8px; }
+pre.mermaid { background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px;
+              font-size: 12px; overflow-x: auto; display: flex; justify-content: center; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 20px; }
+.card { border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 14px; background: #f8fafc; }
+.card span { display: block; color: #57606a; font-size: 12px; }
+.card b { display: block; font-size: 22px; margin: 2px 0; }
+.card i { font-style: normal; color: #166534; font-size: 13px; }
+.mermaid .nodeLabel, .mermaid .nodeLabel p { text-align: left !important; }
+.mermaid .edgeLabel { background: #fff; }
+</style>
+</head>
+<body>
+<h1>제어 흐름 그래프 (CFG): fold_ok.mrs</h1>
+<p class="note">왼쪽은 .tac에 쓰는 3AC, 오른쪽은 jgen.py가 실제로 바이트코드로 번역하는 3AC (상수 폴딩·전파 → 상수 분기 제거 → 도달 불가 코드 제거 → 불필요한 goto·라벨 정리 후). 굵은 화살표는 앞쪽 블록으로 되돌아가는 간선(반복), 참/거짓은 조건값입니다.</p>
+<details><summary>소스 코드</summary><pre class="src">// constant folding must give the same results as running the operations on the JVM
+fn main() {
+    print(2 * 3 + 4);                       // folded through a temporary
+    print(2147483647 + 1);                  // i32 wraparound
+    print(-2147483648 - 1);
+    print(65536 * 65536);
+    print(-(-2147483648));
+    print((-2147483648) / (-1));
+    print(7 / -2); print(-7 / 2); print(-7 / -2); print(-1 / 4);
+    print(2147483647 + 1 &lt; 0);              // compare the wrapped value
+    print(!(1 &lt; 2)); print(!(3 == 4));
+    print(true == false); print(true != false);
+    print(1 &lt; 2 &amp;&amp; 3 &gt; 4 || 5 &gt;= 5);        // short circuit temps are left alone
+    if 2 * 2 == 4 { print(1); } else { print(0); }
+    let mut i = 0;
+    while i &lt; 2 * 3 { i = i + (1 + 1); }    // folded step still becomes iinc
+    print(i);
+    print(add(2 * 8, 100 - 1));
+    if i &lt; 0 { print(1 / (2 - 2)); }        // never run: not folded, must still compile
+}
+
+fn add(a: i32, b: i32) -&gt; i32 { return a + b; }
+</pre></details>
+<h2>fn main</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>15 → 9</b><i>-40%</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>79 → 38</b><i>-52%</i></div>
+<div class="card"><span>간선</span><b>20 → 12</b><i>-40%</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>83</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;t1 = 2 * 3&lt;br/&gt;t2 = t1 + 4&lt;br/&gt;print_i32 t2&lt;br/&gt;t3 = 2147483647 + 1&lt;br/&gt;print_i32 t3&lt;br/&gt;t4 = -2147483648 - 1&lt;br/&gt;print_i32 t4&lt;br/&gt;t5 = 65536 * 65536&lt;br/&gt;print_i32 t5&lt;br/&gt;t6 = - -2147483648&lt;br/&gt;print_i32 t6&lt;br/&gt;t7 = - 1&lt;br/&gt;t8 = -2147483648 / t7&lt;br/&gt;print_i32 t8&lt;br/&gt;t9 = - 2&lt;br/&gt;t10 = 7 / t9&lt;br/&gt;print_i32 t10&lt;br/&gt;t11 = - 7&lt;br/&gt;t12 = t11 / 2&lt;br/&gt;print_i32 t12&lt;br/&gt;t13 = - 7&lt;br/&gt;t14 = - 2&lt;br/&gt;t15 = t13 / t14&lt;br/&gt;print_i32 t15&lt;br/&gt;t16 = - 1&lt;br/&gt;t17 = t16 / 4&lt;br/&gt;print_i32 t17&lt;br/&gt;t18 = 2147483647 + 1&lt;br/&gt;t19 = t18 #lt; 0&lt;br/&gt;print_bool t19&lt;br/&gt;t20 = 1 #lt; 2&lt;br/&gt;t21 = ! t20&lt;br/&gt;print_bool t21&lt;br/&gt;t22 = 3 == 4&lt;br/&gt;t23 = ! t22&lt;br/&gt;print_bool t23&lt;br/&gt;t24 = 1 == 0&lt;br/&gt;print_bool t24&lt;br/&gt;t25 = 1 != 0&lt;br/&gt;print_bool t25&lt;br/&gt;t26 = 1 #lt; 2&lt;br/&gt;ifFalse t26 goto L1&quot;]
+  B1[&quot;t27 = 3 #gt; 4&lt;br/&gt;t28 = t27&lt;br/&gt;goto L2&quot;]
+  B2[&quot;L1:&lt;br/&gt;t28 = 0&quot;]
+  B3[&quot;L2:&lt;br/&gt;if t28 goto L3&quot;]
+  B4[&quot;t29 = 5 #gt;= 5&lt;br/&gt;t30 = t29&lt;br/&gt;goto L4&quot;]
+  B5[&quot;L3:&lt;br/&gt;t30 = 1&quot;]
+  B6[&quot;L4:&lt;br/&gt;print_bool t30&lt;br/&gt;t31 = 2 * 2&lt;br/&gt;t32 = t31 == 4&lt;br/&gt;ifFalse t32 goto L5&quot;]
+  B7[&quot;print_i32 1&lt;br/&gt;goto L6&quot;]
+  B8[&quot;L5:&lt;br/&gt;print_i32 0&quot;]
+  B9[&quot;L6:&lt;br/&gt;i_0 = 0&quot;]
+  B10[&quot;L7:&lt;br/&gt;t33 = 2 * 3&lt;br/&gt;t34 = i_0 #lt; t33&lt;br/&gt;ifFalse t34 goto L8&quot;]
+  B11[&quot;t35 = 1 + 1&lt;br/&gt;t36 = i_0 + t35&lt;br/&gt;i_0 = t36&lt;br/&gt;goto L7&quot;]
+  B12[&quot;L8:&lt;br/&gt;print_i32 i_0&lt;br/&gt;t37 = 2 * 8&lt;br/&gt;t38 = 100 - 1&lt;br/&gt;param t37&lt;br/&gt;param t38&lt;br/&gt;t39 = call add, 2&lt;br/&gt;print_i32 t39&lt;br/&gt;t40 = i_0 #lt; 0&lt;br/&gt;ifFalse t40 goto L9&quot;]
+  B13[&quot;t41 = 2 - 2&lt;br/&gt;t42 = 1 / t41&lt;br/&gt;print_i32 t42&quot;]
+  B14[&quot;L9:&lt;br/&gt;return&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt;|거짓| B2
+  B0 --&gt;|참| B1
+  B1 --&gt; B3
+  B2 --&gt; B3
+  B3 --&gt;|참| B5
+  B3 --&gt;|거짓| B4
+  B4 --&gt; B6
+  B5 --&gt; B6
+  B6 --&gt;|거짓| B8
+  B6 --&gt;|참| B7
+  B7 --&gt; B9
+  B8 --&gt; B9
+  B9 --&gt; B10
+  B10 --&gt;|거짓| B12
+  B10 --&gt;|참| B11
+  B11 ==&gt; B10
+  B12 --&gt;|거짓| B14
+  B12 --&gt;|참| B13
+  B13 --&gt; B14
+  B14 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 16 stroke:#d97706,stroke-width:2.6px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;print_i32 10&lt;br/&gt;print_i32 -2147483648&lt;br/&gt;print_i32 2147483647&lt;br/&gt;print_i32 0&lt;br/&gt;print_i32 -2147483648&lt;br/&gt;print_i32 -2147483648&lt;br/&gt;print_i32 -3&lt;br/&gt;print_i32 -3&lt;br/&gt;print_i32 3&lt;br/&gt;print_i32 0&lt;br/&gt;print_bool 1&lt;br/&gt;print_bool 0&lt;br/&gt;print_bool 1&lt;br/&gt;print_bool 0&lt;br/&gt;print_bool 1&lt;br/&gt;t28 = 0&lt;br/&gt;if t28 goto L3&quot;]
+  B1[&quot;t30 = 1&lt;br/&gt;goto L4&quot;]
+  B2[&quot;L3:&lt;br/&gt;t30 = 1&quot;]
+  B3[&quot;L4:&lt;br/&gt;print_bool t30&lt;br/&gt;print_i32 1&lt;br/&gt;i_0 = 0&quot;]
+  B4[&quot;L7:&lt;br/&gt;t34 = i_0 #lt; 6&lt;br/&gt;ifFalse t34 goto L8&quot;]
+  B5[&quot;t36 = i_0 + 2&lt;br/&gt;i_0 = t36&lt;br/&gt;goto L7&quot;]
+  B6[&quot;L8:&lt;br/&gt;print_i32 i_0&lt;br/&gt;param 16&lt;br/&gt;param 99&lt;br/&gt;t39 = call add, 2&lt;br/&gt;print_i32 t39&lt;br/&gt;t40 = i_0 #lt; 0&lt;br/&gt;ifFalse t40 goto L9&quot;]
+  B7[&quot;t42 = 1 / 0&lt;br/&gt;print_i32 t42&quot;]
+  B8[&quot;L9:&lt;br/&gt;return&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt;|참| B2
+  B0 --&gt;|거짓| B1
+  B1 --&gt; B3
+  B2 --&gt; B3
+  B3 --&gt; B4
+  B4 --&gt;|거짓| B6
+  B4 --&gt;|참| B5
+  B5 ==&gt; B4
+  B6 --&gt;|거짓| B8
+  B6 --&gt;|참| B7
+  B7 --&gt; B8
+  B8 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 8 stroke:#d97706,stroke-width:2.6px</pre></div>
+</div>
+<h2>fn add</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>1 → 1</b><i>변화 없음</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>2 → 2</b><i>변화 없음</i></div>
+<div class="card"><span>간선</span><b>1 → 1</b><i>변화 없음</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>4</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;t1 = a_0 + b_1&lt;br/&gt;return t1&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;t1 = a_0 + b_1&lt;br/&gt;return t1&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px</pre></div>
+</div>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+import elk from "https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0/dist/mermaid-layout-elk.esm.min.mjs";
+mermaid.registerLayoutLoaders(elk);
+mermaid.initialize({ startOnLoad: true, layout: "elk", flowchart: { htmlLabels: true },
+  elk: { cycleBreakingStrategy: "MODEL_ORDER", considerModelOrder: "NODES_AND_EDGES" } });
+</script>
+</body>
+</html>
