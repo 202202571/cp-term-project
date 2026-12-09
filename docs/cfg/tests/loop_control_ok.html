@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>CFG - loop_control_ok.mrs</title>
+<style>
+body { font-family: "Segoe UI", "Malgun Gothic", sans-serif; margin: 24px auto; max-width: 1280px;
+       color: #1f2328; padding: 0 16px; }
+h1 { font-size: 24px; margin-bottom: 4px; }
+h2 { font-size: 20px; margin-top: 40px; border-bottom: 1px solid #d0d7de; padding-bottom: 6px; }
+p.note { color: #57606a; margin-top: 4px; }
+pre.src { background: #f6f8fa; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+table { border-collapse: collapse; margin: 8px 0 16px; }
+th, td { border: 1px solid #d0d7de; padding: 4px 12px; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.col h3 { font-size: 15px; margin: 0 0 8px; }
+pre.mermaid { background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px;
+              font-size: 12px; overflow-x: auto; display: flex; justify-content: center; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 20px; }
+.card { border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 14px; background: #f8fafc; }
+.card span { display: block; color: #57606a; font-size: 12px; }
+.card b { display: block; font-size: 22px; margin: 2px 0; }
+.card i { font-style: normal; color: #166534; font-size: 13px; }
+.mermaid .nodeLabel, .mermaid .nodeLabel p { text-align: left !important; }
+.mermaid .edgeLabel { background: #fff; }
+</style>
+</head>
+<body>
+<h1>제어 흐름 그래프 (CFG): loop_control_ok.mrs</h1>
+<p class="note">왼쪽은 .tac에 쓰는 3AC, 오른쪽은 jgen.py가 실제로 바이트코드로 번역하는 3AC (상수 폴딩·전파 → 상수 분기 제거 → 도달 불가 코드 제거 → 불필요한 goto·라벨 정리 후). 굵은 화살표는 앞쪽 블록으로 되돌아가는 간선(반복), 참/거짓은 조건값입니다.</p>
+<details><summary>소스 코드</summary><pre class="src">// loop / break / continue in while, for and loop; a break leaves only its own loop
+fn first_square_over(limit: i32) -&gt; i32 {
+    let mut k = 0;
+    loop {
+        k = k + 1;
+        if k * k &gt; limit { break; }
+    }
+    return k;
+}
+
+fn find(limit: i32) -&gt; i32 {
+    let mut i = 0;
+    loop {
+        if i * i * i &gt; limit { return i; }      // a loop without break: only return leaves it
+        i = i + 1;
+    }
+}
+
+fn main() {
+    print(first_square_over(50));               // 8
+    print(find(30));                            // 4
+    for i in 0..10 {
+        if i == 2 { continue; }
+        if i == 5 { break; }
+        print(i);                               // 0 1 3 4
+    }
+    let mut w = 0;
+    while w &lt; 10 {
+        w = w + 1;
+        if w - w / 2 * 2 == 0 { continue; }     // skip even w
+        if w &gt; 7 { break; }
+        print(w);                               // 1 3 5 7
+    }
+    for a in 0..3 {
+        for b in 0..3 {
+            if b == 1 { continue; }
+            if b == 2 { break; }                // leaves the inner for only
+            print(a * 10 + b);                  // 0 10 20
+        }
+    }
+    let mut c = 0;
+    loop {
+        c = c + 1;
+        let mut d = 0;
+        loop {
+            d = d + 1;
+            if d == c { break; }
+        }
+        print(c * 100 + d);                     // 101 202 303
+        if c == 3 { break; }
+    }
+    for e in 0..3 {
+        break;
+        print(999);                             // never reached
+    }
+    let mut g = 0;
+    while true {
+        g = g + 1;
+        if g &lt; 3 { continue; } else { break; }
+    }
+    print(g);                                   // 3
+}
+</pre></details>
+<h2>fn first_square_over</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>5 → 5</b><i>변화 없음</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>9 → 9</b><i>변화 없음</i></div>
+<div class="card"><span>간선</span><b>6 → 6</b><i>변화 없음</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>12</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;k_1 = 0&quot;]
+  B1[&quot;L1:&lt;br/&gt;t1 = k_1 + 1&lt;br/&gt;k_1 = t1&lt;br/&gt;t2 = k_1 * k_1&lt;br/&gt;t3 = t2 #gt; limit_0&lt;br/&gt;ifFalse t3 goto L3&quot;]
+  B2[&quot;goto L2&quot;]
+  B3[&quot;L3:&lt;br/&gt;goto L1&quot;]
+  B4[&quot;L2:&lt;br/&gt;return k_1&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; B1
+  B1 --&gt;|거짓| B3
+  B1 --&gt;|참| B2
+  B2 --&gt; B4
+  B3 ==&gt; B1
+  B4 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 5 stroke:#d97706,stroke-width:2.6px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;k_1 = 0&quot;]
+  B1[&quot;L1:&lt;br/&gt;t1 = k_1 + 1&lt;br/&gt;k_1 = t1&lt;br/&gt;t2 = k_1 * k_1&lt;br/&gt;t3 = t2 #gt; limit_0&lt;br/&gt;ifFalse t3 goto L3&quot;]
+  B2[&quot;goto L2&quot;]
+  B3[&quot;L3:&lt;br/&gt;goto L1&quot;]
+  B4[&quot;L2:&lt;br/&gt;return k_1&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; B1
+  B1 --&gt;|거짓| B3
+  B1 --&gt;|참| B2
+  B2 --&gt; B4
+  B3 ==&gt; B1
+  B4 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 5 stroke:#d97706,stroke-width:2.6px</pre></div>
+</div>
+<h2>fn find</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>5 → 4</b><i>-20%</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>9 → 9</b><i>변화 없음</i></div>
+<div class="card"><span>간선</span><b>6 → 5</b><i>-17%</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>13</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;i_1 = 0&quot;]
+  B1[&quot;L1:&lt;br/&gt;t1 = i_1 * i_1&lt;br/&gt;t2 = t1 * i_1&lt;br/&gt;t3 = t2 #gt; limit_0&lt;br/&gt;ifFalse t3 goto L3&quot;]
+  B2[&quot;return i_1&quot;]
+  B3[&quot;L3:&lt;br/&gt;t4 = i_1 + 1&lt;br/&gt;i_1 = t4&lt;br/&gt;goto L1&quot;]
+  B4[&quot;L2:&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; B1
+  B1 --&gt;|거짓| B3
+  B1 --&gt;|참| B2
+  B2 --&gt; X
+  B3 ==&gt; B1
+  B4 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 5 stroke:#d97706,stroke-width:2.6px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;i_1 = 0&quot;]
+  B1[&quot;L1:&lt;br/&gt;t1 = i_1 * i_1&lt;br/&gt;t2 = t1 * i_1&lt;br/&gt;t3 = t2 #gt; limit_0&lt;br/&gt;ifFalse t3 goto L3&quot;]
+  B2[&quot;return i_1&quot;]
+  B3[&quot;L3:&lt;br/&gt;t4 = i_1 + 1&lt;br/&gt;i_1 = t4&lt;br/&gt;goto L1&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; B1
+  B1 --&gt;|거짓| B3
+  B1 --&gt;|참| B2
+  B2 --&gt; X
+  B3 ==&gt; B1
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 5 stroke:#d97706,stroke-width:2.6px</pre></div>
+</div>
+<h2>fn main</h2>
+<div class="cards">
+<div class="card"><span>기본 블록</span><b>48 → 39</b><i>-19%</i></div>
+<div class="card"><span>3AC 줄 (라벨 제외)</span><b>93 → 84</b><i>-10%</i></div>
+<div class="card"><span>간선</span><b>63 → 53</b><i>-16%</i></div>
+<div class="card"><span>JVM 명령 (jgen 출력)</span><b>122</b><i>최적화 후</i></div></div>
+<div class="cols">
+<div class="col"><h3>최적화 전 (.tac)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;param 50&lt;br/&gt;t1 = call first_square_over, 1&lt;br/&gt;print_i32 t1&lt;br/&gt;param 30&lt;br/&gt;t2 = call find, 1&lt;br/&gt;print_i32 t2&lt;br/&gt;i_0 = 0&quot;]
+  B1[&quot;L1:&lt;br/&gt;t3 = i_0 #lt; 10&lt;br/&gt;ifFalse t3 goto L3&quot;]
+  B2[&quot;t4 = i_0 == 2&lt;br/&gt;ifFalse t4 goto L4&quot;]
+  B3[&quot;goto L2&quot;]
+  B4[&quot;L4:&lt;br/&gt;t5 = i_0 == 5&lt;br/&gt;ifFalse t5 goto L5&quot;]
+  B5[&quot;goto L3&quot;]
+  B6[&quot;L5:&lt;br/&gt;print_i32 i_0&quot;]
+  B7[&quot;L2:&lt;br/&gt;t6 = i_0 + 1&lt;br/&gt;i_0 = t6&lt;br/&gt;goto L1&quot;]
+  B8[&quot;L3:&lt;br/&gt;w_1 = 0&quot;]
+  B9[&quot;L6:&lt;br/&gt;t7 = w_1 #lt; 10&lt;br/&gt;ifFalse t7 goto L7&quot;]
+  B10[&quot;t8 = w_1 + 1&lt;br/&gt;w_1 = t8&lt;br/&gt;t9 = w_1 / 2&lt;br/&gt;t10 = t9 * 2&lt;br/&gt;t11 = w_1 - t10&lt;br/&gt;t12 = t11 == 0&lt;br/&gt;ifFalse t12 goto L8&quot;]
+  B11[&quot;goto L6&quot;]
+  B12[&quot;L8:&lt;br/&gt;t13 = w_1 #gt; 7&lt;br/&gt;ifFalse t13 goto L9&quot;]
+  B13[&quot;goto L7&quot;]
+  B14[&quot;L9:&lt;br/&gt;print_i32 w_1&lt;br/&gt;goto L6&quot;]
+  B15[&quot;L7:&lt;br/&gt;a_2 = 0&quot;]
+  B16[&quot;L10:&lt;br/&gt;t14 = a_2 #lt; 3&lt;br/&gt;ifFalse t14 goto L12&quot;]
+  B17[&quot;b_3 = 0&quot;]
+  B18[&quot;L13:&lt;br/&gt;t15 = b_3 #lt; 3&lt;br/&gt;ifFalse t15 goto L15&quot;]
+  B19[&quot;t16 = b_3 == 1&lt;br/&gt;ifFalse t16 goto L16&quot;]
+  B20[&quot;goto L14&quot;]
+  B21[&quot;L16:&lt;br/&gt;t17 = b_3 == 2&lt;br/&gt;ifFalse t17 goto L17&quot;]
+  B22[&quot;goto L15&quot;]
+  B23[&quot;L17:&lt;br/&gt;t18 = a_2 * 10&lt;br/&gt;t19 = t18 + b_3&lt;br/&gt;print_i32 t19&quot;]
+  B24[&quot;L14:&lt;br/&gt;t20 = b_3 + 1&lt;br/&gt;b_3 = t20&lt;br/&gt;goto L13&quot;]
+  B25[&quot;L15:&quot;]
+  B26[&quot;L11:&lt;br/&gt;t21 = a_2 + 1&lt;br/&gt;a_2 = t21&lt;br/&gt;goto L10&quot;]
+  B27[&quot;L12:&lt;br/&gt;c_4 = 0&quot;]
+  B28[&quot;L18:&lt;br/&gt;t22 = c_4 + 1&lt;br/&gt;c_4 = t22&lt;br/&gt;d_5 = 0&quot;]
+  B29[&quot;L20:&lt;br/&gt;t23 = d_5 + 1&lt;br/&gt;d_5 = t23&lt;br/&gt;t24 = d_5 == c_4&lt;br/&gt;ifFalse t24 goto L22&quot;]
+  B30[&quot;goto L21&quot;]
+  B31[&quot;L22:&lt;br/&gt;goto L20&quot;]
+  B32[&quot;L21:&lt;br/&gt;t25 = c_4 * 100&lt;br/&gt;t26 = t25 + d_5&lt;br/&gt;print_i32 t26&lt;br/&gt;t27 = c_4 == 3&lt;br/&gt;ifFalse t27 goto L23&quot;]
+  B33[&quot;goto L19&quot;]
+  B34[&quot;L23:&lt;br/&gt;goto L18&quot;]
+  B35[&quot;L19:&lt;br/&gt;e_6 = 0&quot;]
+  B36[&quot;L24:&lt;br/&gt;t28 = e_6 #lt; 3&lt;br/&gt;ifFalse t28 goto L26&quot;]
+  B37[&quot;goto L26&quot;]
+  B38[&quot;print_i32 999&quot;]
+  B39[&quot;L25:&lt;br/&gt;t29 = e_6 + 1&lt;br/&gt;e_6 = t29&lt;br/&gt;goto L24&quot;]
+  B40[&quot;L26:&lt;br/&gt;g_7 = 0&quot;]
+  B41[&quot;L27:&lt;br/&gt;ifFalse 1 goto L28&quot;]
+  B42[&quot;t30 = g_7 + 1&lt;br/&gt;g_7 = t30&lt;br/&gt;t31 = g_7 #lt; 3&lt;br/&gt;ifFalse t31 goto L29&quot;]
+  B43[&quot;goto L27&quot;]
+  B44[&quot;goto L30&quot;]
+  B45[&quot;L29:&lt;br/&gt;goto L28&quot;]
+  B46[&quot;L30:&lt;br/&gt;goto L27&quot;]
+  B47[&quot;L28:&lt;br/&gt;print_i32 g_7&lt;br/&gt;return&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; B1
+  B1 --&gt;|거짓| B8
+  B1 --&gt;|참| B2
+  B2 --&gt;|거짓| B4
+  B2 --&gt;|참| B3
+  B3 --&gt; B7
+  B4 --&gt;|거짓| B6
+  B4 --&gt;|참| B5
+  B5 --&gt; B8
+  B6 --&gt; B7
+  B7 ==&gt; B1
+  B8 --&gt; B9
+  B9 --&gt;|거짓| B15
+  B9 --&gt;|참| B10
+  B10 --&gt;|거짓| B12
+  B10 --&gt;|참| B11
+  B11 ==&gt; B9
+  B12 --&gt;|거짓| B14
+  B12 --&gt;|참| B13
+  B13 --&gt; B15
+  B14 ==&gt; B9
+  B15 --&gt; B16
+  B16 --&gt;|거짓| B27
+  B16 --&gt;|참| B17
+  B17 --&gt; B18
+  B18 --&gt;|거짓| B25
+  B18 --&gt;|참| B19
+  B19 --&gt;|거짓| B21
+  B19 --&gt;|참| B20
+  B20 --&gt; B24
+  B21 --&gt;|거짓| B23
+  B21 --&gt;|참| B22
+  B22 --&gt; B25
+  B23 --&gt; B24
+  B24 ==&gt; B18
+  B25 --&gt; B26
+  B26 ==&gt; B16
+  B27 --&gt; B28
+  B28 --&gt; B29
+  B29 --&gt;|거짓| B31
+  B29 --&gt;|참| B30
+  B30 --&gt; B32
+  B31 ==&gt; B29
+  B32 --&gt;|거짓| B34
+  B32 --&gt;|참| B33
+  B33 --&gt; B35
+  B34 ==&gt; B28
+  B35 --&gt; B36
+  B36 --&gt;|거짓| B40
+  B36 --&gt;|참| B37
+  B37 --&gt; B40
+  B38 --&gt; B39
+  B39 ==&gt; B36
+  B40 --&gt; B41
+  B41 --&gt;|거짓| B47
+  B41 --&gt;|참| B42
+  B42 --&gt;|거짓| B45
+  B42 --&gt;|참| B43
+  B43 ==&gt; B41
+  B44 --&gt; B46
+  B45 --&gt; B47
+  B46 ==&gt; B41
+  B47 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 11,17,21,35,37,43,47,53,59,62 stroke:#d97706,stroke-width:2.6px</pre></div>
+<div class="col"><h3>최적화 후 (jgen이 번역하는 3AC)</h3><pre class="mermaid">flowchart TD
+  S([&quot;시작&quot;])
+  B0[&quot;param 50&lt;br/&gt;t1 = call first_square_over, 1&lt;br/&gt;print_i32 t1&lt;br/&gt;param 30&lt;br/&gt;t2 = call find, 1&lt;br/&gt;print_i32 t2&lt;br/&gt;i_0 = 0&quot;]
+  B1[&quot;L1:&lt;br/&gt;t3 = i_0 #lt; 10&lt;br/&gt;ifFalse t3 goto L3&quot;]
+  B2[&quot;t4 = i_0 == 2&lt;br/&gt;ifFalse t4 goto L4&quot;]
+  B3[&quot;goto L2&quot;]
+  B4[&quot;L4:&lt;br/&gt;t5 = i_0 == 5&lt;br/&gt;ifFalse t5 goto L5&quot;]
+  B5[&quot;goto L3&quot;]
+  B6[&quot;L5:&lt;br/&gt;print_i32 i_0&quot;]
+  B7[&quot;L2:&lt;br/&gt;t6 = i_0 + 1&lt;br/&gt;i_0 = t6&lt;br/&gt;goto L1&quot;]
+  B8[&quot;L3:&lt;br/&gt;w_1 = 0&quot;]
+  B9[&quot;L6:&lt;br/&gt;t7 = w_1 #lt; 10&lt;br/&gt;ifFalse t7 goto L7&quot;]
+  B10[&quot;t8 = w_1 + 1&lt;br/&gt;w_1 = t8&lt;br/&gt;t9 = w_1 / 2&lt;br/&gt;t10 = t9 * 2&lt;br/&gt;t11 = w_1 - t10&lt;br/&gt;t12 = t11 == 0&lt;br/&gt;ifFalse t12 goto L8&quot;]
+  B11[&quot;goto L6&quot;]
+  B12[&quot;L8:&lt;br/&gt;t13 = w_1 #gt; 7&lt;br/&gt;ifFalse t13 goto L9&quot;]
+  B13[&quot;goto L7&quot;]
+  B14[&quot;L9:&lt;br/&gt;print_i32 w_1&lt;br/&gt;goto L6&quot;]
+  B15[&quot;L7:&lt;br/&gt;a_2 = 0&quot;]
+  B16[&quot;L10:&lt;br/&gt;t14 = a_2 #lt; 3&lt;br/&gt;ifFalse t14 goto L12&quot;]
+  B17[&quot;b_3 = 0&quot;]
+  B18[&quot;L13:&lt;br/&gt;t15 = b_3 #lt; 3&lt;br/&gt;ifFalse t15 goto L15&quot;]
+  B19[&quot;t16 = b_3 == 1&lt;br/&gt;ifFalse t16 goto L16&quot;]
+  B20[&quot;goto L14&quot;]
+  B21[&quot;L16:&lt;br/&gt;t17 = b_3 == 2&lt;br/&gt;ifFalse t17 goto L17&quot;]
+  B22[&quot;goto L15&quot;]
+  B23[&quot;L17:&lt;br/&gt;t18 = a_2 * 10&lt;br/&gt;t19 = t18 + b_3&lt;br/&gt;print_i32 t19&quot;]
+  B24[&quot;L14:&lt;br/&gt;t20 = b_3 + 1&lt;br/&gt;b_3 = t20&lt;br/&gt;goto L13&quot;]
+  B25[&quot;L15:&lt;br/&gt;t21 = a_2 + 1&lt;br/&gt;a_2 = t21&lt;br/&gt;goto L10&quot;]
+  B26[&quot;L12:&lt;br/&gt;c_4 = 0&quot;]
+  B27[&quot;L18:&lt;br/&gt;t22 = c_4 + 1&lt;br/&gt;c_4 = t22&lt;br/&gt;d_5 = 0&quot;]
+  B28[&quot;L20:&lt;br/&gt;t23 = d_5 + 1&lt;br/&gt;d_5 = t23&lt;br/&gt;t24 = d_5 == c_4&lt;br/&gt;ifFalse t24 goto L22&quot;]
+  B29[&quot;goto L21&quot;]
+  B30[&quot;L22:&lt;br/&gt;goto L20&quot;]
+  B31[&quot;L21:&lt;br/&gt;t25 = c_4 * 100&lt;br/&gt;t26 = t25 + d_5&lt;br/&gt;print_i32 t26&lt;br/&gt;t27 = c_4 == 3&lt;br/&gt;ifFalse t27 goto L23&quot;]
+  B32[&quot;goto L19&quot;]
+  B33[&quot;L23:&lt;br/&gt;goto L18&quot;]
+  B34[&quot;L19:&lt;br/&gt;e_6 = 0&lt;br/&gt;t28 = e_6 #lt; 3&lt;br/&gt;ifFalse t28 goto L26&quot;]
+  B35[&quot;L26:&lt;br/&gt;g_7 = 0&quot;]
+  B36[&quot;L27:&lt;br/&gt;t30 = g_7 + 1&lt;br/&gt;g_7 = t30&lt;br/&gt;t31 = g_7 #lt; 3&lt;br/&gt;ifFalse t31 goto L29&quot;]
+  B37[&quot;goto L27&quot;]
+  B38[&quot;L29:&lt;br/&gt;print_i32 g_7&lt;br/&gt;return&quot;]
+  X([&quot;끝&quot;])
+  S --&gt; B0
+  B0 --&gt; B1
+  B1 --&gt;|거짓| B8
+  B1 --&gt;|참| B2
+  B2 --&gt;|거짓| B4
+  B2 --&gt;|참| B3
+  B3 --&gt; B7
+  B4 --&gt;|거짓| B6
+  B4 --&gt;|참| B5
+  B5 --&gt; B8
+  B6 --&gt; B7
+  B7 ==&gt; B1
+  B8 --&gt; B9
+  B9 --&gt;|거짓| B15
+  B9 --&gt;|참| B10
+  B10 --&gt;|거짓| B12
+  B10 --&gt;|참| B11
+  B11 ==&gt; B9
+  B12 --&gt;|거짓| B14
+  B12 --&gt;|참| B13
+  B13 --&gt; B15
+  B14 ==&gt; B9
+  B15 --&gt; B16
+  B16 --&gt;|거짓| B26
+  B16 --&gt;|참| B17
+  B17 --&gt; B18
+  B18 --&gt;|거짓| B25
+  B18 --&gt;|참| B19
+  B19 --&gt;|거짓| B21
+  B19 --&gt;|참| B20
+  B20 --&gt; B24
+  B21 --&gt;|거짓| B23
+  B21 --&gt;|참| B22
+  B22 --&gt; B25
+  B23 --&gt; B24
+  B24 ==&gt; B18
+  B25 ==&gt; B16
+  B26 --&gt; B27
+  B27 --&gt; B28
+  B28 --&gt;|거짓| B30
+  B28 --&gt;|참| B29
+  B29 --&gt; B31
+  B30 ==&gt; B28
+  B31 --&gt;|거짓| B33
+  B31 --&gt;|참| B32
+  B32 --&gt; B34
+  B33 ==&gt; B27
+  B34 --&gt;|거짓| B35
+  B34 --&gt;|참| B35
+  B35 --&gt; B36
+  B36 --&gt;|거짓| B38
+  B36 --&gt;|참| B37
+  B37 ==&gt; B36
+  B38 --&gt; X
+  classDef start fill:#dcfce7,stroke:#86efac,color:#166534
+  classDef stop fill:#f1f5f9,stroke:#94a3b8,color:#475569
+  class S start
+  class X stop
+  linkStyle default stroke:#64748b,stroke-width:1.4px
+  linkStyle 11,17,21,35,36,42,46,52 stroke:#d97706,stroke-width:2.6px</pre></div>
+</div>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+import elk from "https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0/dist/mermaid-layout-elk.esm.min.mjs";
+mermaid.registerLayoutLoaders(elk);
+mermaid.initialize({ startOnLoad: true, layout: "elk", flowchart: { htmlLabels: true },
+  elk: { cycleBreakingStrategy: "MODEL_ORDER", considerModelOrder: "NODES_AND_EDGES" } });
+</script>
+</body>
+</html>
